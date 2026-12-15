@@ -120,7 +120,13 @@ function renderAppointment(appointment, showDate = false) {
   const status = document.createElement("p");
   status.textContent = appointment.status_label;
   const amounts = document.createElement("p");
-  amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)} · Resto: ${pesos(appointment.rest_cents)}`;
+  if (appointment.status === "paid") {
+    amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)} · Resto pagado`;
+  } else if (["cancelled", "refund_pending", "refunded", "no_show"].includes(appointment.status)) {
+    amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)}`;
+  } else {
+    amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)} · Resto: ${pesos(appointment.rest_cents)}`;
+  }
   card.append(heading, folio, status, amounts);
 
   if (appointment.conflict) {
@@ -227,7 +233,9 @@ function renderAgenda(agenda) {
   agendaDate = agenda.date;
   agendaDateLabel.dataset.date = agenda.date;
   agendaDateLabel.textContent = formatAgendaDate(agenda.date);
-  agendaAppointments.replaceChildren(...agenda.appointments.map(renderAppointment));
+  agendaAppointments.replaceChildren(
+    ...agenda.appointments.map((appointment) => renderAppointment(appointment)),
+  );
   agendaEmpty.hidden = agenda.appointments.length > 0;
   rearrangeAppointments.replaceChildren(
     ...agenda.to_rearrange.map((appointment) => renderAppointment(appointment, true)),

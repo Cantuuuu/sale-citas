@@ -424,7 +424,7 @@ test("el equipo cobra el resto por folio y la agenda muestra Pagada", async ({ b
   });
   const team = await openTeamScreen(teamPage, "citas");
   await expect(teamPage.locator("html")).toHaveAttribute("data-sale-ready", "true");
-  await team.getByLabel("Folio de tu cita").fill(booking.folio);
+  await team.getByLabel("Folio de la cita").fill(booking.folio);
   await team.getByRole("button", { name: "Consultar cita" }).click();
   const teamCard = team.locator("#appointment-card");
   await expect(teamCard.getByRole("heading", { name: "Apartada" })).toBeVisible();
@@ -437,7 +437,7 @@ test("el equipo cobra el resto por folio y la agenda muestra Pagada", async ({ b
   await chargeRest.click();
   await payAsTeam(teamPage);
   const paidTeam = await openTeamScreen(teamPage, "citas");
-  await paidTeam.getByLabel("Folio de tu cita").fill(booking.folio);
+  await paidTeam.getByLabel("Folio de la cita").fill(booking.folio);
   await paidTeam.getByRole("button", { name: "Consultar cita" }).click();
   await expect(
     paidTeam.locator("#appointment-card").getByRole("heading", { name: "Listo, quedó pagada" }),
@@ -447,6 +447,14 @@ test("el equipo cobra el resto por folio y la agenda muestra Pagada", async ({ b
   await settings.getByRole("button", { name: "Actualizar agenda" }).click();
   const paidCard = settings.locator(`[data-folio="${booking.folio}"]`);
   await expect(paidCard.getByText("Pagada")).toBeVisible();
+  await expect(
+    paidCard.getByText("Anticipo: $50.00 · Resto pagado", { exact: true }),
+  ).toBeVisible();
+  const dayCards = settings.locator("#agenda-appointments > li");
+  expect(await dayCards.count()).toBeGreaterThan(1);
+  for (const card of await dayCards.all()) {
+    await expect(card.locator("h4")).toHaveText(/^\d{2}:\d{2} · Corte$/);
+  }
   await settings.locator("#agenda").scrollIntoViewIfNeeded();
   await owner.setViewportSize({ width: 1280, height: 1400 });
   await owner.locator("iframe").screenshot({
@@ -508,6 +516,7 @@ test("el dueño devuelve el anticipo y libera la hora", async ({ browser }) => {
   await expect(card.getByText("Según tu política, toca devolverlo.")).toBeVisible();
   await card.getByRole("button", { name: /Cancelar y devolver \$50/ }).click();
   await expect(card.getByText("Por devolver")).toBeVisible();
+  await expect(card.getByText("Anticipo: $50.00", { exact: true })).toBeVisible();
   await expect(card.getByText(/Devuélvele \$50/)).toBeVisible();
   await owner.setViewportSize({ width: 390, height: 844 });
   await settings.locator("#agenda").scrollIntoViewIfNeeded();
@@ -516,6 +525,7 @@ test("el dueño devuelve el anticipo y libera la hora", async ({ browser }) => {
   });
   await card.getByRole("button", { name: "Ya lo devolví" }).click();
   await expect(card.getByText("Devuelto")).toBeVisible();
+  await expect(card.getByText("Anticipo: $50.00", { exact: true })).toBeVisible();
 
   const slotsURL = new URL("/slots", booking.origin);
   slotsURL.searchParams.set("install_id", booking.installID);
