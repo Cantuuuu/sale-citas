@@ -337,6 +337,7 @@ test("cliente sin servicios deja a SALE tomar el control", async ({ browser }) =
   const context = await browser.newContext();
   const owner = await context.newPage();
   const settings = await openMerchantScreen(owner, "citas");
+  await expect(settings.locator("#service-list")).toHaveAttribute("aria-busy", "false");
   const deactivate = settings.getByRole("button", { name: /^Desactivar / });
   while (true) {
     const activeServices = await deactivate.count();
