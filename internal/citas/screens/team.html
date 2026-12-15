@@ -3,13 +3,25 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agenda del equipo</title>
+    <title>Cobrar el resto</title>
     <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="team.js"></script>
   </head>
-  <body>
+  <body data-sale-origin="{{.SaleOrigin}}">
     <main class="stack">
-      <h1>Agenda del equipo</h1>
-      <p class="muted">La agenda estará disponible pronto.</p>
+      <header class="stack">
+        <h1>Cobrar el resto</h1>
+        <p class="muted">Busca la cita con su folio.</p>
+      </header>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <form id="lookup-form" class="stack">
+        <label>
+          Folio de tu cita
+          <input id="folio" name="folio" autocomplete="off" autocapitalize="characters" maxlength="8" required />
+        </label>
+        <button class="primary" type="submit">Consultar cita</button>
+      </form>
+      <section id="appointment-card" class="card stack" aria-live="polite" hidden></section>
     </main>
   </body>
 </html>

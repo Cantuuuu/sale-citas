@@ -50,6 +50,20 @@ func TestDepositText(t *testing.T) {
 	}
 }
 
+func TestRefundSuggestedBoundary(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	startsAt := now.Add(3 * time.Hour)
+	if !refundSuggested(now, startsAt, 3) {
+		t.Fatal("refund should be suggested at the exact policy boundary")
+	}
+	if refundSuggested(now.Add(time.Nanosecond), startsAt, 3) {
+		t.Fatal("refund should not be suggested after the policy boundary")
+	}
+	if refundSuggested(now, startsAt, 0) {
+		t.Fatal("refund should not be suggested when refunds are disabled")
+	}
+}
+
 func TestFreeSlots(t *testing.T) {
 	loc, err := time.LoadLocation("America/Mexico_City")
 	if err != nil {
