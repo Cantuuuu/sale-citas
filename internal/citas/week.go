@@ -68,7 +68,7 @@ func (s *Service) Week(ctx context.Context, install uuid.UUID, requestedStart st
 	if err := tx.QueryRow(ctx, `
 		SELECT
 			COUNT(*) FILTER (WHERE status IN ('booked', 'arrived', 'paid', 'no_show')),
-			COUNT(*) FILTER (WHERE status = 'paid'),
+			COUNT(*) FILTER (WHERE status = 'paid' OR (status IN ('booked', 'arrived') AND deposit_cents >= price_cents)),
 			COUNT(*) FILTER (WHERE status = 'no_show'),
 			COALESCE(SUM(deposit_cents) FILTER (WHERE status = 'no_show'), 0),
 			COUNT(*) FILTER (WHERE status IN ('cancelled', 'refund_pending', 'refunded'))

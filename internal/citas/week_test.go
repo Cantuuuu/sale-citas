@@ -130,6 +130,57 @@ func TestWeekDefaultsToCurrentMondayAndRejectsInvalidStarts(t *testing.T) {
 	}
 }
 
+func TestWeekCountsFullyPrepaidBookedAppointmentAsPaid(t *testing.T) {
+	fixture := newAppointmentFixture(t, 1)
+	if _, err := fixture.app.db.Exec(t.Context(), `
+		UPDATE rules SET deposit_kind = 'full', deposit_value = 0
+		WHERE install_id = $1`, fixture.install); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err := json.Marshal(map[string]any{
+		"install_id":    fixture.install,
+		"service_id":    fixture.serviceID,
+		"starts_at":     fixture.startsAt,
+		"price_cents":   20000,
+		"deposit_cents": 20000,
+		"refund_hours":  3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := fixture.app.request(http.MethodPost, "/appointments", string(body))
+	var proposal appointmentProposal
+	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &proposal) != nil {
+		t.Fatalf("book full-deposit appointment = %d %s", response.Code, response.Body)
+	}
+	if status := sendAppointmentPayment(
+		t, fixture.app, uuid.NewString(), fixture.install, uuid.New(), fixture.chargeID(t, proposal),
+	); status != http.StatusNoContent {
+		t.Fatalf("full-deposit payment.paid = %d", status)
+	}
+
+	startsAt := weekLocalTime(t, "2025-03-04", "10:00:00")
+	setWeekAppointmentStart(t, fixture, proposal.Folio, startsAt)
+	setWeekChargePaidAt(t, fixture, proposal.Folio, "deposit", "customer", startsAt)
+
+	var appointmentStatus string
+	if err := fixture.app.db.QueryRow(t.Context(), `
+		SELECT status FROM appointments WHERE install_id = $1 AND folio = $2`,
+		fixture.install, proposal.Folio,
+	).Scan(&appointmentStatus); err != nil {
+		t.Fatal(err)
+	}
+	if appointmentStatus != "booked" {
+		t.Fatalf("fully prepaid appointment status = %q, want booked", appointmentStatus)
+	}
+
+	status, summary := getWeek(t, fixture, "2025-03-03")
+	if status != http.StatusOK || summary.BookedCount != 1 || summary.PaidCount != 1 {
+		t.Fatalf("full-deposit weekly counts = %d %+v", status, summary)
+	}
+}
+
 func TestWeekSummaryUsesLocalBoundariesAndIsolatesInstall(t *testing.T) {
 	fixture := newAppointmentFixture(t, 5)
 	weekStart := weekLocalTime(t, "2025-03-03", "00:00:00")
