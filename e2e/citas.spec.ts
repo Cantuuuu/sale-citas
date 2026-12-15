@@ -324,3 +324,27 @@ test("team sigue como placeholder sin enviar ready", async ({ page }) => {
   await expect(page.locator("script")).toHaveCount(0);
   expect(await page.locator("html").getAttribute("data-sale-ready")).toBeNull();
 });
+
+test("cliente sin servicios deja a SALE tomar el control", async ({ browser }) => {
+  const context = await browser.newContext();
+  const owner = await context.newPage();
+  const settings = await openMerchantScreen(owner, "citas");
+  const deactivate = settings.getByRole("button", { name: /^Desactivar / });
+  while (true) {
+    const activeServices = await deactivate.count();
+    if (activeServices === 0) break;
+    await deactivate.first().click();
+    await expect(deactivate).toHaveCount(activeServices - 1);
+  }
+
+  const customer = await context.newPage();
+  await customer.addInitScript(() => {
+    window.addEventListener("message", (event) => {
+      if (event.data?.type === "sale:ready") document.documentElement.dataset.saleReady = "true";
+    });
+  });
+  const frame = await openCustomerScreen(customer, "citas");
+  await expect(frame.getByText("No hay servicios disponibles.")).toBeVisible();
+  expect(await customer.locator("html").getAttribute("data-sale-ready")).toBeNull();
+  await context.close();
+});

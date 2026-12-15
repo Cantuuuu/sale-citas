@@ -285,7 +285,7 @@ async function loadCatalog() {
     loading.hidden = true;
     bookingFlow.hidden = catalog.services.length === 0;
     catalogEmpty.hidden = catalog.services.length > 0;
-    ready();
+    if (catalog.services.length > 0) ready();
   } catch (error) {
     loading.hidden = true;
     retry.hidden = false;
