@@ -561,6 +561,60 @@ test("el dueño registra el resto en efectivo", async ({ browser }) => {
   await context.close();
 });
 
+test("el resumen semanal separa anticipos, resto de SALE y efectivo", async ({ browser }) => {
+  const context = await browser.newContext();
+  const owner = await context.newPage();
+  let settings = await openMerchantScreen(owner, "citas");
+  await configureCitas(owner, settings);
+  await expect(settings.locator("#week-summary")).toHaveAttribute("aria-busy", "false");
+  await expect(settings.locator("#week-next")).toBeDisabled();
+
+  const readCents = async (selector: string) =>
+    Number(await settings.locator(selector).getAttribute("data-cents"));
+  const before = {
+    deposit: await readCents("#week-deposit-cents"),
+    restSale: await readCents("#week-rest-sale-cents"),
+    restCash: await readCents("#week-rest-cash-cents"),
+  };
+
+  const firstCustomer = await context.newPage();
+  const firstFrame = await openCustomerScreen(firstCustomer, "citas");
+  const saleBooking = await bookAndPayDeposit(firstCustomer, firstFrame, tomorrowInMexicoCity());
+  const teamPage = await context.newPage();
+  const team = await openTeamScreen(teamPage, "citas");
+  await team.getByLabel("Folio de la cita").fill(saleBooking.folio);
+  await team.getByRole("button", { name: "Consultar cita" }).click();
+  await team.getByRole("button", { name: /Cobrar resto \$150/ }).click();
+  await payAsTeam(teamPage);
+
+  settings = await openMerchantScreen(owner, "citas");
+  await expect(settings.locator("#week-summary")).toHaveAttribute("aria-busy", "false");
+  const afterSale = {
+    deposit: await readCents("#week-deposit-cents"),
+    restSale: await readCents("#week-rest-sale-cents"),
+    restCash: await readCents("#week-rest-cash-cents"),
+  };
+  expect(afterSale.deposit).toBe(before.deposit + 5000);
+  expect(afterSale.restSale).toBe(before.restSale + 15000);
+  expect(afterSale.restCash).toBe(before.restCash);
+
+  const cashContext = await browser.newContext();
+  const secondCustomer = await cashContext.newPage();
+  const secondFrame = await openCustomerScreen(secondCustomer, "citas");
+  const cashBooking = await bookAndPayDeposit(secondCustomer, secondFrame, tomorrowInMexicoCity());
+  await cashContext.close();
+  await showAgendaDate(settings, tomorrowInMexicoCity());
+  const cashCard = settings.locator(`[data-folio="${cashBooking.folio}"]`);
+  await cashCard.getByRole("button", { name: "Pagó en efectivo" }).click();
+  await cashCard.getByRole("button", { name: "Confirmar efectivo" }).click();
+  await expect(settings.locator("#week-summary")).toHaveAttribute("aria-busy", "false");
+
+  expect(await readCents("#week-deposit-cents")).toBe(afterSale.deposit + 5000);
+  expect(await readCents("#week-rest-sale-cents")).toBe(afterSale.restSale);
+  expect(await readCents("#week-rest-cash-cents")).toBe(afterSale.restCash + 15000);
+  await context.close();
+});
+
 test("cliente sin servicios deja a SALE tomar el control", async ({ browser }) => {
   const context = await browser.newContext();
   const owner = await context.newPage();

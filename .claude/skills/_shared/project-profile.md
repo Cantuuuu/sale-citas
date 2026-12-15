@@ -2,11 +2,11 @@
 
 Lo propio de este repositorio que las skills `dev-*` necesitan saber. `dev-sync-skills` lo mantiene al día. Si algo aquí no coincide con el repositorio, gana el repositorio: corrige esta hoja.
 
-Last synced: 2026-12-13 (plantilla inicial)
+Last synced: 2026-12-15 (Citas con anticipo: resumen semanal y publicación)
 
 ## 1. Estructura
 
-Un solo repositorio. `scratch/` guarda planes y notas, fuera de Git. Guía general: `CLAUDE.md`.
+Un solo repositorio. Citas reemplazó Propina: `internal/citas/` configura servicios y reglas, aparta y consulta citas, administra la agenda y presenta el resumen semanal. `migrations/00002_citas.sql` guarda servicios, reglas, citas y cargos; `migrations/00004_extra.sql` marca pagos de más. `docs/capturas/` contiene imágenes del README y `docs/peticiones-sale.md` las solicitudes de Citas a SALE. `scratch/` guarda planes y notas, fuera de Git. Guía general: `CLAUDE.md`.
 `kit/` y las skills que lista `SKILLS` en el `Makefile` vienen de la plantilla oficial y **no se editan**: `make kit` y la acción diaria los reemplazan.
 
 ## 2. Tecnología
@@ -25,6 +25,7 @@ Un solo repositorio. `scratch/` guarda planes y notas, fuera de Git. Guía gener
 | Pruebas | `make test` |
 | Contrato con SALE | `make conforme`, con `make dev` corriendo |
 | Flujo completo | `make e2e` |
+| Capturas | Desde `e2e/`: `CAPTURAS=1 pnpm exec playwright test citas.capturas.spec.ts` |
 | Dependencias | `make audit` |
 
 ## 4. Git
@@ -50,6 +51,8 @@ Sin formato fijo.
 - **Identidad del comercio:** solo la da SALE con el pase (`Client.AsMerchant`). El `install_id` de la dirección no prueba nada.
 - **Propiedad:** toda consulta va acotada a una `install_id`.
 - **Dinero:** el servidor calcula en centavos; el módulo nunca cobra ni elige a quién.
+- **Citas:** las cuentas semanales usan `starts_at` en `America/Mexico_City`; los importes usan `charges.paid_at` y excluyen `extra`. Las devoluciones pendientes son el estado actual de cualquier fecha.
+- **Efectivo:** lo anota el comercio y se presenta separado; no es un pago confirmado por SALE.
 - **Eventos:** firma revisada, repetidos descartados, en una transacción.
 - **Datos personales:** ninguno de quien paga. `payer_ref` se borra con `payer.forgotten`.
 
@@ -121,6 +124,14 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 | Cambiar el `id` de un módulo ya registrado | El `id` no cambia: otro `id` es otro módulo, con otra llave |
 | Pedirle la llave o el secreto a la persona en el chat | Ella escribe la llave en `make registro` y pone el secreto en su servidor |
 
+### 8. Resumen semanal y cobros
+
+| Falla | Lo correcto |
+|---|---|
+| Agrupar citas e importes por la misma fecha | Las citas van por `starts_at`; los cobros, por `paid_at`, con semanas lunes a lunes en `America/Mexico_City` |
+| Sumar pagos de más como ingreso normal | Excluir `extra` de los importes SALE y mostrarlos en una lista aparte |
+| Limitar `refund_pending` a la semana elegida | Mostrar el estado pendiente actual sin límite de fecha |
+
 ## 10. Pantallas
 
-En `internal/*/screens/`, con los estilos de `kit/sale/ui/sale.css`.
+Las pantallas de cliente, equipo y comercio están en `internal/citas/screens/`; usan los estilos de `kit/sale/ui/sale.css`. El manifiesto conserva `/`, `/team` y `/settings`.

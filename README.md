@@ -1,105 +1,78 @@
-<img src=".github/readme/portada.png" width="100%" alt="SALE. Módulos hechos por ti: dale algo más a cada pago.">
+# Citas con anticipo
 
-# Módulos para SALE
+Citas ayuda a agendar servicios con un anticipo. El comercio configura los horarios y los precios; la persona elige una hora y paga el anticipo desde SALE. **SALE sigue proponiendo y cobrando: Citas no mueve dinero.**
 
-**[Empieza](#empieza)** · **[Con Claude](#hazlo-tuyo-con-claude)** · **[A mano](#o-hazlo-a-mano)** · **[Comandos](#comandos)** · **[Publicar](#para-publicarlo)** · **[El contrato](kit/contract/README.md)**
+## Pantallas
 
-SALE es una forma de pagar con CoDi en México: escaneas un QR, aceptas en la app de tu banco y listo.
-Un **módulo** le agrega algo a ese pago. Este repositorio trae **Citas con anticipo**: el comercio configura servicios, reglas y horarios; SALE sigue cobrando desde la cuenta del negocio.
+| Quién    | Para qué                                                                                                 |
+| -------- | -------------------------------------------------------------------------------------------------------- |
+| Cliente  | Elige servicio, día y hora; consulta el anticipo antes de pagar y guarda el folio de su cita.            |
+| Equipo   | Busca una cita por folio y propone el cobro del resto a SALE.                                            |
+| Comercio | Configura servicios y horarios, consulta la agenda, anota pagos en efectivo y revisa el resumen semanal. |
 
-También trae el contrato, piezas listas y **SALE completo en tu computadora**, con banco y dinero de mentira.
+![Resumen de la cita antes de pagar](docs/capturas/customer-390.png)
 
-<img src=".github/readme/pasos.png" width="100%" alt="1. Tu módulo dice cuánto. 2. SALE manda el cobro. 3. SALE te avisa que ya pagaron.">
+![Consulta de una cita por el equipo](docs/capturas/team-390.png)
 
-## Empieza
+![Agenda y resumen semanal del comercio](docs/capturas/merchant-1280.png)
 
-Necesitas [Docker](https://www.docker.com), [Go 1.27](https://go.dev), [Node 24](https://nodejs.org) y [pnpm](https://pnpm.io).
+## Cómo funciona el anticipo
 
-1. Crea tu repositorio con el botón **Use this template** y clónalo.
-2. Instala las pruebas: `cd e2e && pnpm install && cd ..`
-3. Corre `make dev` y abre **http://localhost:8780**.
+El comercio puede pedir un monto fijo, un porcentaje o el precio completo. Por ejemplo, si un servicio cuesta **$200** y el anticipo fijo es **$50**, la persona paga $50 para apartar y quedan **$150**. Citas calcula el anticipo en el servidor y conserva el precio, el anticipo y la política de devolución que se mostraron al apartar.
 
-En ese tablero pagas como cliente, aceptas el cobro como si fueras el banco, entras como comercio y ves cada evento que recibe tu módulo.
+La cita queda apartada cuando SALE confirma el pago. El folio permite consultar el estado sin nombre, celular ni motivo. El resto se puede proponer a SALE desde el folio o anotarse como efectivo desde la cuenta del comercio. Anotar efectivo no comprueba que se haya recibido.
 
-## Hazlo tuyo con Claude
+Si el comercio marca una cita para devolver, Citas la muestra en **Por devolver**. El comercio hace la devolución desde su cuenta de SALE y después marca que ya la devolvió. Si llega un pago después de que la cita ya quedó pagada o cancelada, aparecerá en **Pagos de más** para que el comercio lo revise.
 
-<img src=".github/readme/claude.gif" width="100%" alt="Claude Code: tú lo dices, Claude lo hace. La mascota de Claude Code arma cuatro módulos en un celular: un menú, una reserva con anticipo, una tarjeta de sellos y un lector de códigos de barras para la caja.">
+## Resumen de la semana
 
-Copia este prompt, pégalo en [Claude Code](https://claude.com/claude-code) y cambia la última línea por tu idea:
+La semana empieza el lunes en `America/Mexico_City`. Las citas se agrupan por la hora de inicio; los importes de SALE se agrupan por la fecha en que se confirmó el pago. Los anticipos retenidos por una falta y las devoluciones pendientes se muestran aparte. Los pagos de más no se mezclan con los totales normales.
 
-```text
-Ayúdame a crear un módulo para SALE a partir de esta plantilla:
-https://github.com/sale-mx/sale-modulo
+## Qué guarda y qué no
 
-Si todavía no la tengo en esta carpeta, crea mi repositorio desde ella y clónalo.
-Antes de empezar lee README.md, CLAUDE.md y kit/contract/capabilities.md, y trabaja como dicen.
+Citas guarda servicios, horarios, folios, estados de las citas e importes necesarios para presentar el resumen. No pide ni conserva el nombre, celular, motivo ni otros datos personales de quien paga. Tampoco recibe ni mueve el dinero: SALE confirma los pagos.
 
-Lo que quiero: [describe tu idea con tus palabras]
-```
+## Decisiones y límites
 
-Primero te dice si se puede. Luego lo planea contigo, lo construye con pruebas y lo revisa.
+- No hay clave de enlace. SALE identifica el comercio en las pantallas públicas y verifica al comercio en cada operación privada.
+- No hay recordatorios ni avisos automáticos para quien paga.
+- Las devoluciones son manuales desde la cuenta de SALE.
+- La persona que reservó no puede cancelar por su cuenta; el comercio administra la agenda.
+- El efectivo lo anota el comercio y SALE no lo comprueba.
+- [Peticiones para SALE](docs/peticiones-sale.md).
 
-## O hazlo a mano
+## Cómo correrlo
 
-| Dónde               | Qué                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------ |
-| `sale.module.json`  | La ficha de Citas con anticipo: nombre, ícono, pantallas y cómo te buscan            |
-| `internal/citas/`   | Servicios, reglas, disponibilidad, pantallas y pruebas                               |
-| `migrations/`       | Las tablas del módulo                                                                |
-| `e2e/citas.spec.ts` | Su prueba de punta a punta                                                           |
-| `kit/contract/`     | El contrato. Empieza por [lo que se puede y lo que no](kit/contract/capabilities.md) |
-| `kit/sale/`         | Piezas listas: firma, eventos, pantallas, estilos                                    |
+Necesitas Docker, Go 1.27, Node 24 y pnpm.
 
-¿Otro lenguaje? También: el contrato es solo HTTP. Conserva `kit/`, `dev/`, `e2e/` y `sale.module.json`, escucha en el puerto 8782 y publica tu ficha. En el `Makefile` cambia lo que corren `run`, `check`, `test` y `audit`, y en `.github/actions/preparar` cambia Go por lo tuyo. `make e2e` te dice si cumples el contrato.
+1. Instala las pruebas: `cd e2e && pnpm install && pnpm exec playwright install chromium && cd ..`
+2. Corre `make dev` y abre http://localhost:8780.
+3. En el tablero puedes entrar como cliente o comercio y revisar los eventos que recibe Citas.
 
-### Que se vea bien en cualquier ancho
-
-Tu pantalla se acomoda sola al marco donde la abre SALE: de **320 a 1440 px** de ancho, y bajito si giran el teléfono.
-`ui/sale.css` ya deja textos y campos en una columna que no se estira. Para usar todo el ancho pon `class="full"` en `body`, y `class="columns"` en una lista para repartirla en columnas. Lo demás, con `@media (min-width: …)`: ahí mide el marco, no la ventana.
-`expectFits`, en `e2e/sale.ts`, falla si algo se sale por un lado.
-
-## Comandos
-
-| Comando         | Para qué                                                                      |
-| --------------- | ----------------------------------------------------------------------------- |
-| `make dev`      | Levanta SALE y tu módulo. `Ctrl+C` y otra vez `make run` para ver tus cambios |
-| `make check`    | Formato y errores comunes                                                     |
-| `make test`     | Pruebas de tu servidor                                                        |
-| `make conforme` | Revisa el contrato, con `make dev` corriendo                                  |
-| `make registro` | Registra tu módulo ya publicado con la llave que te dio SALE                  |
-| `make e2e`      | Contrato y pagos completos en un navegador                                    |
-| `make audit`    | Vulnerabilidades en dependencias                                              |
-| `make kit`      | Trae la última versión del kit                                                |
-| `make stop`     | Apaga SALE y olvida los datos de prueba                                       |
-
-`make conforme` revisa la ficha y el ícono como SALE, menos lo que solo ve el registro: que el `id` y el nombre estén libres y que tu dirección sea https en internet. En `make dev` tu módulo sale como verificado y hecho por SALE; en SALE de verdad empieza "No verificado" y con tu nombre.
-
-## Siempre al día
-
-Cada día, la acción **actualizar** de tu repositorio busca una versión nueva del kit y de SALE. Si tus pruebas pasan, la guarda en `main`. Si no pasan, no cambia nada y GitHub te avisa.
-
-> [!IMPORTANT]
-> Por eso **no edites `kit/`**: se reemplaza completo.
+| Comando                                                                      | Para qué                                                       |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `make dev`                                                                   | Levanta SALE y Citas.                                          |
+| `make check`                                                                 | Revisa formato, Go y tipos del navegador.                      |
+| `make test`                                                                  | Corre las pruebas del servidor.                                |
+| `make conforme`                                                              | Revisa el contrato con SALE; necesita `make dev` corriendo.    |
+| `make e2e`                                                                   | Prueba flujos completos en un navegador.                       |
+| `CAPTURAS=1 pnpm exec playwright test citas.capturas.spec.ts` (desde `e2e/`) | Genera las imágenes del README; necesita `make dev` corriendo. |
+| `make audit`                                                                 | Revisa vulnerabilidades conocidas en dependencias.             |
+| `make stop`                                                                  | Apaga SALE y elimina los datos de prueba.                      |
 
 ## Para publicarlo
 
-1. Que pasen `make check`, `make test`, `make e2e` y `make audit`.
-2. Prepara dónde publicarlo: el `Dockerfile`, con https y PostgreSQL 18 o más nuevo. Antes de cada versión corre `/server migrate`.
-3. Completa la ficha para que los comercios te encuentren: un `icon.png` cuadrado (de 128 a 512 px, hasta 256 KB), tu página (`website`), hasta 10 palabras con las que te buscarían (`keywords`) y los giros para los que sirves (`business_types`; sin ninguno, sirves a cualquier negocio).
-4. Pide una **llave de registro** a [sale@crucerlabs.com](mailto:sale@crucerlabs.com). Sirve para un módulo, una vez, y vence a los 30 días. Dile también cuál es tu negocio en SALE: es el que podrá probarlo.
-5. Publícalo con las direcciones de SALE de [kit/produccion.env](kit/produccion.env), tu `MODULE_DATABASE_URL` y `SALE_MODULE_SECRET`. En este último pon por ahora un secreto provisional tuyo (`whsec_` y base64, por ejemplo `echo "whsec_$(openssl rand -base64 32)"`). No uses el de `dev/env.sh`: es público y cualquiera podría mandarte pagos falsos.
-6. Corre `make registro DIRECCION=<la de tu módulo>` y pega la llave: te contesta el **secreto** una sola vez.
-7. Cambia el provisional por ese secreto en `SALE_MODULE_SECRET` de tu servidor. **Nunca lo pongas en el repositorio.**
+La publicación, el registro y los secretos los haces tú:
 
-Entra como **No verificado**: lo ven tu negocio y los que SALE le asigne a tu cuenta de creador. Cuando SALE revisa el código, los datos que guarda y los servicios que usa, lo verifica y lo ven todos. Solo aprueba módulos que cumplen [lo que permite la ley](kit/contract/legal.md). Si SALE quita un negocio de tu lista, se le apaga y deja de mandarte sus eventos.
+1. Confirma que pasen `make check`, `make test`, `make e2e` y `make audit`.
+2. Prepara un servidor con HTTPS y PostgreSQL 18 o más nuevo. Antes de cada versión corre `/server migrate`.
+3. Revisa `sale.module.json` y `icon.png`; el ícono debe ser cuadrado, de 128 a 512 px y pesar menos de 256 KB.
+4. Pide una llave de registro a [sale@crucerlabs.com](mailto:sale@crucerlabs.com). Sirve para un módulo, una vez, y vence a los 30 días.
+5. Publica con las direcciones de `kit/produccion.env`, `MODULE_DATABASE_URL` y `SALE_MODULE_SECRET`. Nunca uses el secreto de `dev/env.sh` en tu servidor.
+6. En tu terminal, corre `make registro DIRECCION=<la de tu módulo>` y pega la llave. SALE muestra el secreto una sola vez; guárdalo en `SALE_MODULE_SECRET` de tu servidor, nunca en Git.
 
-Si después cambias la ficha (nombre, ícono, pantallas, eventos o lo que pides), publícala y pide a SALE que la apruebe, al mismo correo: hasta entonces usa la que ya tiene. Desde que lo pides hasta que la aplica, no la vuelvas a publicar, y no quites ni muevas rutas. Si cambias de dirección o se filtra tu secreto, también se lo pides por ahí. **Nunca mandes una llave ni un secreto** por correo, en un issue ni en el chat. Todo esto, en [Cambiar la ficha](kit/contract/README.md#cambiar-la-ficha).
-
-> [!NOTE]
-> Por ahora las llaves son solo por invitación.
+SALE revisará la ficha, los datos que guarda y los servicios que usa. Si cambias la ficha después, pide que aprueben la nueva antes de quitar o mover rutas.
 
 ## Licencia
 
-El código es [MIT](LICENSE). El nombre, el logo y las ilustraciones de SALE no están incluidos (tampoco las imágenes de `.github/readme/`: quítalas del README de tu módulo), y SALE compilado (`ghcr.io/sale-mx/sale-dev`) es solo para desarrollar y probar módulos.
-
-Claude, su logo y su mascota son marcas de Anthropic. SALE no está afiliado a Anthropic ni cuenta con su respaldo.
+El código es MIT. SALE compilado (`ghcr.io/sale-mx/sale-dev`) es solo para desarrollar y probar módulos.

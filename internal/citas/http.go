@@ -27,6 +27,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /settings/rules", s.sale.AsMerchant(s.log, s.saveRules))
 	mux.HandleFunc("POST /settings/rules/preview", s.sale.AsMerchant(s.log, s.previewRules))
 	mux.HandleFunc("GET /settings/agenda", s.sale.AsMerchant(s.log, s.readAgenda))
+	mux.HandleFunc("GET /settings/week", s.sale.AsMerchant(s.log, s.readWeek))
 	mux.HandleFunc("POST /settings/appointments/{id}/cancel", s.sale.AsMerchant(s.log, s.cancelAppointment))
 	mux.HandleFunc("POST /settings/appointments/{id}/refunded", s.sale.AsMerchant(s.log, s.refundAppointment))
 	mux.HandleFunc("POST /settings/appointments/{id}/no-show", s.sale.AsMerchant(s.log, s.noShowAppointment))
@@ -146,6 +147,15 @@ func (s *Service) readAgenda(w http.ResponseWriter, r *http.Request, merchant sa
 		return
 	}
 	sale.Reply(w, http.StatusOK, agenda)
+}
+
+func (s *Service) readWeek(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	summary, err := s.Week(r.Context(), merchant.InstallID, r.URL.Query().Get("start"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, summary)
 }
 
 func (s *Service) cancelAppointment(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
@@ -420,6 +430,8 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 		sale.ReplyError(w, http.StatusNotFound, "No encontramos ese servicio.")
 	case errors.Is(err, ErrInvalidDate):
 		sale.ReplyError(w, http.StatusBadRequest, "Elige una fecha válida.")
+	case errors.Is(err, ErrInvalidWeek):
+		sale.ReplyError(w, http.StatusBadRequest, "Elige el lunes de una semana pasada o de esta semana.")
 	default:
 		s.log.Error("configurar citas", "error", err)
 		sale.ReplyError(w, http.StatusInternalServerError, "Algo falló. Intenta otra vez.")

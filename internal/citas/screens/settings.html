@@ -105,6 +105,42 @@
           <p id="deposit-preview" role="status" aria-live="polite">Agrega un servicio para ver el anticipo.</p>
         </div>
       </section>
+      <section id="week-summary" class="card stack" aria-busy="true">
+        <h2>Resumen de la semana</h2>
+        <div class="choices" aria-label="Cambiar semana">
+          <button id="week-prev" type="button" data-week-control disabled aria-label="Semana anterior">‹</button>
+          <button id="week-today" type="button" data-week-control disabled>Esta semana</button>
+          <button id="week-next" type="button" data-week-control disabled aria-label="Semana siguiente">›</button>
+          <button id="week-refresh" type="button" data-week-control disabled>Actualizar resumen</button>
+        </div>
+        <h3 id="week-range" data-start=""></h3>
+        <p id="week-loading" class="muted" role="status">Cargando resumen…</p>
+        <div id="week-content" class="stack" hidden>
+          <p>Citas en la semana: <strong id="week-booked-count">0</strong></p>
+          <p>Pagadas: <strong id="week-paid-count">0</strong></p>
+          <p>No llegó: <strong id="week-no-show-count">0</strong></p>
+          <p>Anticipos que se quedan por falta: <strong id="week-no-show-deposit">$0.00</strong></p>
+          <p>Canceladas: <strong id="week-cancelled-count">0</strong></p>
+          <section class="stack">
+            <h3>Pagos de la semana</h3>
+            <p>Anticipos pagados por SALE: <strong id="week-deposit-cents" data-cents="0">$0.00</strong></p>
+            <p>Resto pagado por SALE: <strong id="week-rest-sale-cents" data-cents="0">$0.00</strong></p>
+            <p>Resto anotado en efectivo: <strong id="week-rest-cash-cents" data-cents="0">$0.00</strong></p>
+          </section>
+          <section class="stack">
+            <h3>Por devolver: <strong id="week-refund-pending-total">$0.00</strong></h3>
+            <p id="week-refund-pending-empty" class="muted" hidden>No hay anticipos por devolver.</p>
+            <ul id="week-refund-pending" class="stack" aria-label="Anticipos por devolver"></ul>
+            <p class="muted">Devuélvelo desde tu cuenta de SALE.</p>
+          </section>
+          <section class="stack">
+            <h3>Pagos de más</h3>
+            <p id="week-extras-empty" class="muted" hidden>No hay pagos de más esta semana.</p>
+            <ul id="week-extras" class="stack" aria-label="Pagos de más"></ul>
+            <p class="muted">Devuélvelo desde tu cuenta de SALE.</p>
+          </section>
+        </div>
+      </section>
       <section id="agenda" class="card stack">
         <h2>Agenda</h2>
         <div class="choices" aria-label="Cambiar día">

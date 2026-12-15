@@ -16,10 +16,21 @@ const agendaAppointments = document.querySelector("#agenda-appointments");
 const rearrangeEmpty = document.querySelector("#rearrange-empty");
 const rearrangeAppointments = document.querySelector("#rearrange-appointments");
 const agendaControls = [...document.querySelectorAll("[data-agenda-control]")];
+const weekSummary = document.querySelector("#week-summary");
+const weekLoading = document.querySelector("#week-loading");
+const weekRangeLabel = document.querySelector("#week-range");
+const weekContent = document.querySelector("#week-content");
+const weekControls = [...document.querySelectorAll("[data-week-control]")];
+const weekRefundPending = document.querySelector("#week-refund-pending");
+const weekRefundPendingEmpty = document.querySelector("#week-refund-pending-empty");
+const weekExtras = document.querySelector("#week-extras");
+const weekExtrasEmpty = document.querySelector("#week-extras-empty");
 let services = [];
 let previewRequest = 0;
 let agendaRequest = 0;
+let weekRequest = 0;
 let agendaDate = "";
+let weekStart = "";
 let readySent = false;
 const agendaDateFormatter = new Intl.DateTimeFormat("es-MX", {
   weekday: "long",
@@ -32,6 +43,12 @@ const agendaDayFormatter = new Intl.DateTimeFormat("es-MX", {
   weekday: "short",
   day: "numeric",
   month: "short",
+  timeZone: "UTC",
+});
+const weekDateFormatter = new Intl.DateTimeFormat("es-MX", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
   timeZone: "UTC",
 });
 
@@ -99,10 +116,30 @@ function shiftDate(value, days) {
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
+function currentWeekStart() {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Mexico_City",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(new Date())
+      .map(({ type, value }) => [type, value]),
+  );
+  const today = new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)));
+  today.setUTCDate(today.getUTCDate() - ((today.getUTCDay() + 6) % 7));
+  return today.toISOString().slice(0, 10);
+}
+
+function formatWeekDate(value) {
+  return weekDateFormatter.format(new Date(`${value}T12:00:00Z`));
+}
+
 function appointmentAction(path, body) {
   return async () => {
     await call("POST", path, body);
-    await refreshAgenda(agendaDate);
+    await Promise.all([refreshAgenda(agendaDate), refreshWeek(weekStart || null)]);
   };
 }
 
@@ -261,6 +298,74 @@ async function refreshAgenda(date = agendaDate || null) {
     if (request === agendaRequest) renderAgenda(agenda);
   } finally {
     if (request === agendaRequest) setAgendaLoading(false);
+  }
+}
+
+function setWeekLoading(loading) {
+  weekSummary.setAttribute("aria-busy", String(loading));
+  weekLoading.hidden = !loading;
+  for (const control of weekControls) {
+    const needsStart = !weekStart && !["week-today", "week-refresh"].includes(control.id);
+    const futureWeek =
+      control.id === "week-next" && weekStart && shiftDate(weekStart, 7) > currentWeekStart();
+    control.disabled = loading || needsStart || Boolean(futureWeek);
+  }
+}
+
+function renderWeek(summary) {
+  weekStart = summary.start;
+  weekRangeLabel.dataset.start = summary.start;
+  weekRangeLabel.textContent = `Del ${formatWeekDate(summary.start)} al ${formatWeekDate(shiftDate(summary.start, 6))}`;
+  document.querySelector("#week-booked-count").textContent = String(summary.booked_count);
+  document.querySelector("#week-paid-count").textContent = String(summary.paid_count);
+  document.querySelector("#week-no-show-count").textContent = String(summary.no_show_count);
+  document.querySelector("#week-no-show-deposit").textContent = pesos(
+    summary.no_show_deposit_cents,
+  );
+  document.querySelector("#week-cancelled-count").textContent = String(summary.cancelled_count);
+  const depositCents = document.querySelector("#week-deposit-cents");
+  depositCents.textContent = pesos(summary.deposit_cents);
+  depositCents.dataset.cents = String(summary.deposit_cents);
+  const restSaleCents = document.querySelector("#week-rest-sale-cents");
+  restSaleCents.textContent = pesos(summary.rest_sale_cents);
+  restSaleCents.dataset.cents = String(summary.rest_sale_cents);
+  const restCashCents = document.querySelector("#week-rest-cash-cents");
+  restCashCents.textContent = pesos(summary.rest_cash_cents);
+  restCashCents.dataset.cents = String(summary.rest_cash_cents);
+  document.querySelector("#week-refund-pending-total").textContent = pesos(
+    summary.refund_pending_cents,
+  );
+  weekRefundPending.replaceChildren(
+    ...summary.refund_pending.map((refund) => {
+      const item = document.createElement("li");
+      item.className = "card";
+      item.textContent = `${refund.folio} · ${formatAgendaDay(refund.local_date)} · ${pesos(refund.amount_cents)}`;
+      return item;
+    }),
+  );
+  weekRefundPendingEmpty.hidden = summary.refund_pending.length > 0;
+  weekExtras.replaceChildren(
+    ...summary.extras.map((payment) => {
+      const item = document.createElement("li");
+      item.className = "card";
+      const kind = payment.kind === "deposit" ? "Anticipo" : "Resto";
+      item.textContent = `${payment.folio} · ${formatAgendaDay(payment.local_date)} · ${pesos(payment.amount_cents)} · ${kind}`;
+      return item;
+    }),
+  );
+  weekExtrasEmpty.hidden = summary.extras.length > 0;
+  weekContent.hidden = false;
+}
+
+async function refreshWeek(start = weekStart || null) {
+  const request = ++weekRequest;
+  setWeekLoading(true);
+  try {
+    const query = start ? `?start=${encodeURIComponent(start)}` : "";
+    const summary = await call("GET", `settings/week${query}`);
+    if (request === weekRequest) renderWeek(summary);
+  } finally {
+    if (request === weekRequest) setWeekLoading(false);
   }
 }
 
@@ -458,7 +563,7 @@ async function load() {
     serviceList.setAttribute("aria-busy", "false");
     renderServices();
     await refreshPreview();
-    await refreshAgenda(null);
+    await Promise.all([refreshAgenda(null), refreshWeek(null)]);
     announceReady();
   } catch (error) {
     retry.hidden = false;
@@ -510,6 +615,18 @@ document
 document
   .querySelector("#agenda-refresh")
   .addEventListener("click", () => attempt(() => refreshAgenda(agendaDate)));
+document
+  .querySelector("#week-prev")
+  .addEventListener("click", () => attempt(() => refreshWeek(shiftDate(weekStart, -7))));
+document
+  .querySelector("#week-today")
+  .addEventListener("click", () => attempt(() => refreshWeek(null)));
+document
+  .querySelector("#week-next")
+  .addEventListener("click", () => attempt(() => refreshWeek(shiftDate(weekStart, 7))));
+document
+  .querySelector("#week-refresh")
+  .addEventListener("click", () => attempt(() => refreshWeek(weekStart)));
 document.querySelector("#retry").addEventListener("click", () => attempt(load));
 fillTimes(rulesForm.elements.opens_at);
 fillTimes(rulesForm.elements.closes_at, true);
