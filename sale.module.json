@@ -1,18 +1,19 @@
 {
   "$schema": "./kit/contract/schemas/manifest.schema.json",
   "contract": "1",
-  "id": "propina",
-  "name": "Propina",
-  "description": "Tus clientes eligen cuánta propina dejar antes de pagar su cuenta.",
+  "id": "citas",
+  "name": "Citas con anticipo",
+  "description": "Tus clientes eligen servicio y horario para apartar una cita con anticipo; tu equipo cobra el resto por folio.",
   "icon": "/icon.png",
-  "website": "https://github.com/sale-mx/sale-modulo",
-  "keywords": ["propina", "propinas", "meseros", "servicio", "cuenta"],
-  "business_types": ["restaurants", "beauty", "services"],
+  "website": "https://github.com/Cantuuuu/sale-citas",
+  "keywords": ["citas", "reservas", "anticipo", "agenda", "servicios", "horarios", "belleza"],
+  "business_types": ["beauty", "health", "services"],
   "screens": { "customer": "/", "team": "/team", "merchant": "/settings" },
   "events": { "path": "/events" },
   "stores": [
-    "Los porcentajes que ofrece cada comercio",
-    "Cuenta y propina de cada pago, sin datos de quien pagó"
+    "Servicios y reglas de anticipo y horario por comercio",
+    "Folios, servicios, horarios, precios, anticipos y estados de citas; los apartados vencen a los 10 minutos",
+    "Cargos vinculados a citas: importe, origen y referencias de pago, sin datos personales de quien paga"
   ],
   "external_services": []
 }

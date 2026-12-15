@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Configura tus servicios</title>
+    <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="settings.js"></script>
+  </head>
+  <body class="full merchant" data-sale-origin="{{.SaleOrigin}}">
+    <main class="stack">
+      <header class="stack">
+        <h1>Configura tus servicios</h1>
+        <p class="muted">Define qué ofreces, el anticipo y cuándo recibes citas.</p>
+      </header>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <section class="card stack">
+        <h2>Servicios</h2>
+        <form id="service-form" class="stack" inert>
+          <label>
+            Nombre del servicio
+            <input name="name" autocomplete="off" maxlength="40" required />
+          </label>
+          <label>
+            Duración
+            <select name="minutes" required>
+              <option value="15">15 minutos</option>
+              <option value="30">30 minutos</option>
+              <option value="45">45 minutos</option>
+              <option value="60">1 hora</option>
+              <option value="90">1 hora 30 minutos</option>
+              <option value="120">2 horas</option>
+              <option value="180">3 horas</option>
+            </select>
+          </label>
+          <label>
+            Precio en pesos
+            <input name="price" type="number" min="1" max="20000" step="0.01" required />
+          </label>
+          <button id="add-service" class="primary" type="submit">Agregar servicio</button>
+        </form>
+        <p id="service-empty" class="muted" hidden>Agrega tu primer servicio.</p>
+        <ul id="service-list" class="stack" aria-label="Servicios" aria-busy="true"></ul>
+      </section>
+      <section class="card stack">
+        <h2>Anticipo y horario</h2>
+        <form id="rules-form" class="stack" inert>
+          <label>
+            Tipo de anticipo
+            <select name="deposit_kind">
+              <option value="fixed">Fijo</option>
+              <option value="percent">Porcentaje</option>
+              <option value="full">Servicio completo</option>
+            </select>
+          </label>
+          <label>
+            Monto del anticipo en pesos o porcentaje
+            <input name="deposit_value" type="number" min="1" max="5000" step="0.01" required />
+          </label>
+          <label>
+            Si cancelas con tiempo
+            <select name="refund_hours">
+              <option value="0">No se devuelve</option>
+              <option value="3">Se devuelve si cancelas 3 horas antes</option>
+              <option value="24">Se devuelve si cancelas 24 horas antes</option>
+            </select>
+          </label>
+          <fieldset class="stack">
+            <legend>Días abiertos</legend>
+            <div class="choices">
+              <label><input name="open_days" type="checkbox" value="1" />Lunes</label>
+              <label><input name="open_days" type="checkbox" value="2" />Martes</label>
+              <label><input name="open_days" type="checkbox" value="3" />Miércoles</label>
+              <label><input name="open_days" type="checkbox" value="4" />Jueves</label>
+              <label><input name="open_days" type="checkbox" value="5" />Viernes</label>
+              <label><input name="open_days" type="checkbox" value="6" />Sábado</label>
+              <label><input name="open_days" type="checkbox" value="7" />Domingo</label>
+            </div>
+          </fieldset>
+          <label>
+            Abres a las
+            <select name="opens_at" required></select>
+          </label>
+          <label>
+            Cierras a las
+            <select name="closes_at" required></select>
+          </label>
+          <label>
+            Lugares por horario
+            <input name="capacity" type="number" min="1" max="5" step="1" required />
+          </label>
+          <label>
+            Días de anticipación para reservar
+            <input name="days_ahead" type="number" min="0" max="14" step="1" required />
+          </label>
+          <button class="primary" type="submit">Guardar reglas</button>
+        </form>
+        <p id="rules-saved" class="muted" role="status" hidden>Guardado.</p>
+        <div class="stack">
+          <label>
+            Vista previa para
+            <select id="preview-service" aria-label="Servicio para la vista previa" disabled></select>
+          </label>
+          <p id="deposit-preview" role="status" aria-live="polite">Agrega un servicio para ver el anticipo.</p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
