@@ -15,6 +15,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	s.registerScreens(mux)
 	mux.HandleFunc("GET /catalog", s.publicCatalog)
 	mux.HandleFunc("GET /slots", s.publicSlots)
+	mux.HandleFunc("POST /appointments", s.proposeAppointment)
+	mux.HandleFunc("GET /appointments/{folio}", s.publicAppointment)
 	mux.HandleFunc("GET /settings/services", s.sale.AsMerchant(s.log, s.readServices))
 	mux.HandleFunc("POST /settings/services", s.sale.AsMerchant(s.log, s.addService))
 	mux.HandleFunc("PUT /settings/services/{id}", s.sale.AsMerchant(s.log, s.updateService))
@@ -164,6 +166,81 @@ func (s *Service) publicSlots(w http.ResponseWriter, r *http.Request) {
 		slots = make([]time.Time, 0)
 	}
 	sale.Reply(w, http.StatusOK, slots)
+}
+
+func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		InstallID    uuid.UUID `json:"install_id"`
+		ServiceID    uuid.UUID `json:"service_id"`
+		StartsAt     time.Time `json:"starts_at"`
+		PriceCents   *int64    `json:"price_cents"`
+		DepositCents *int64    `json:"deposit_cents"`
+		RefundHours  *int      `json:"refund_hours"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.PriceCents == nil || in.DepositCents == nil || in.RefundHours == nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la cotización de tu cita y vuelve a intentarlo.")
+		return
+	}
+	proposal, err := s.ProposeAppointment(
+		r.Context(), sale.Pass(r), in.InstallID, in.ServiceID, in.StartsAt,
+		*in.PriceCents, *in.DepositCents, *in.RefundHours,
+	)
+	if errors.Is(err, ErrSlotTaken) {
+		sale.ReplyError(w, http.StatusConflict, "Esa hora se acaba de ocupar. Elige otra.")
+		return
+	}
+	var depositChanged *DepositChangedError
+	if errors.As(err, &depositChanged) {
+		sale.Reply(w, http.StatusConflict, map[string]any{
+			"error": depositChanged.Error(), "price_cents": depositChanged.PriceCents,
+			"deposit_cents": depositChanged.DepositCents, "refund_hours": depositChanged.RefundHours,
+			"deposit_text": depositChanged.DepositText,
+		})
+		return
+	}
+	if errors.Is(err, ErrInvalidAppointment) {
+		sale.ReplyError(w, http.StatusBadRequest, "Elige un servicio y una hora disponibles.")
+		return
+	}
+	if errors.Is(err, ErrNotFound) {
+		sale.ReplyError(w, http.StatusNotFound, "No encontramos ese servicio.")
+		return
+	}
+	if err != nil {
+		var rejected *sale.RejectedError
+		switch {
+		case errors.As(err, &rejected):
+			sale.ReplyError(w, http.StatusConflict, rejected.Message)
+		default:
+			s.log.Error("proponer anticipo", "error", err)
+			sale.ReplyError(w, http.StatusBadGateway, "No pudimos preparar tu cita. Intenta otra vez.")
+		}
+		return
+	}
+	sale.Reply(w, http.StatusCreated, map[string]string{
+		"folio": proposal.Folio, "proposal_id": proposal.ProposalID,
+	})
+}
+
+func (s *Service) publicAppointment(w http.ResponseWriter, r *http.Request) {
+	install, err := sale.InstallID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
+		return
+	}
+	appointment, err := s.Appointment(r.Context(), install, r.PathValue("folio"))
+	if errors.Is(err, ErrNotFound) {
+		sale.ReplyError(w, http.StatusNotFound, "No encontramos ese folio.")
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, appointment)
 }
 
 func (s *Service) fail(w http.ResponseWriter, err error) {

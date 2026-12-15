@@ -26,11 +26,13 @@ const (
 )
 
 var (
-	ErrInvalidService = errors.New("invalid service")
-	ErrInvalidRule    = errors.New("invalid rules")
-	ErrServiceLimit   = errors.New("service limit reached")
-	ErrNotFound       = errors.New("not found")
-	ErrInvalidDate    = errors.New("invalid date")
+	ErrInvalidService     = errors.New("invalid service")
+	ErrInvalidRule        = errors.New("invalid rules")
+	ErrServiceLimit       = errors.New("service limit reached")
+	ErrNotFound           = errors.New("not found")
+	ErrInvalidDate        = errors.New("invalid date")
+	ErrInvalidAppointment = errors.New("invalid appointment")
+	ErrSlotTaken          = errors.New("slot taken")
 )
 
 type Service struct {
@@ -54,6 +56,7 @@ type CatalogService struct {
 	Minutes      int       `json:"minutes"`
 	PriceCents   int64     `json:"price_cents"`
 	DepositCents int64     `json:"deposit_cents"`
+	RefundHours  int       `json:"refund_hours"`
 	DepositText  string    `json:"deposit_text"`
 }
 
@@ -175,34 +178,23 @@ func (s *Service) UpdateService(ctx context.Context, install, id uuid.UUID, serv
 }
 
 func (s *Service) DeactivateService(ctx context.Context, install, id uuid.UUID) error {
-	tag, err := s.db.Exec(ctx, `UPDATE services SET active = false WHERE install_id = $1 AND id = $2`, install, id)
-	if err != nil {
-		return fmt.Errorf("deactivate service: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock service deactivation: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `UPDATE services SET active = false WHERE install_id = $1 AND id = $2`, install, id)
+		if err != nil {
+			return fmt.Errorf("deactivate service: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (s *Service) Rules(ctx context.Context, install uuid.UUID) (Rule, error) {
-	var rule Rule
-	err := s.db.QueryRow(ctx, `
-		SELECT deposit_kind, deposit_value, refund_hours, open_days,
-		       to_char(opens_at, 'HH24:MI'), to_char(closes_at, 'HH24:MI'), capacity, days_ahead
-		FROM rules WHERE install_id = $1`, install,
-	).Scan(&rule.DepositKind, &rule.DepositValue, &rule.RefundHours, &rule.OpenDays,
-		&rule.OpensAt, &rule.ClosesAt, &rule.Capacity, &rule.DaysAhead)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return defaultRule(), nil
-	}
-	if err != nil {
-		return Rule{}, fmt.Errorf("read rules: %w", err)
-	}
-	if rule.OpenDays == nil {
-		rule.OpenDays = []int{}
-	}
-	return rule, nil
+	return readRules(ctx, s.db, install)
 }
 
 func (s *Service) SetRules(ctx context.Context, install uuid.UUID, rule Rule) error {
@@ -214,26 +206,30 @@ func (s *Service) SetRules(ctx context.Context, install uuid.UUID, rule Rule) er
 		rule.OpenDays = make([]int, 0)
 	}
 	slices.Sort(rule.OpenDays)
-	_, err := s.db.Exec(ctx, `
-		INSERT INTO rules (
-			install_id, deposit_kind, deposit_value, refund_hours, open_days,
-			opens_at, closes_at, capacity, days_ahead
-		) VALUES ($1, $2, $3, $4, $5, $6::time, $7::time, $8, $9)
-		ON CONFLICT (install_id) DO UPDATE SET
-			deposit_kind = excluded.deposit_kind,
-			deposit_value = excluded.deposit_value,
-			refund_hours = excluded.refund_hours,
-			open_days = excluded.open_days,
-			opens_at = excluded.opens_at,
-			closes_at = excluded.closes_at,
-			capacity = excluded.capacity,
-			days_ahead = excluded.days_ahead`,
-		install, rule.DepositKind, rule.DepositValue, rule.RefundHours, rule.OpenDays,
-		rule.OpensAt, rule.ClosesAt, rule.Capacity, rule.DaysAhead)
-	if err != nil {
-		return fmt.Errorf("save rules: %w", err)
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock rule update: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO rules (
+				install_id, deposit_kind, deposit_value, refund_hours, open_days,
+				opens_at, closes_at, capacity, days_ahead
+			) VALUES ($1, $2, $3, $4, $5, $6::time, $7::time, $8, $9)
+			ON CONFLICT (install_id) DO UPDATE SET
+				deposit_kind = excluded.deposit_kind,
+				deposit_value = excluded.deposit_value,
+				refund_hours = excluded.refund_hours,
+				open_days = excluded.open_days,
+				opens_at = excluded.opens_at,
+				closes_at = excluded.closes_at,
+				capacity = excluded.capacity,
+				days_ahead = excluded.days_ahead`,
+			install, rule.DepositKind, rule.DepositValue, rule.RefundHours, rule.OpenDays,
+			rule.OpensAt, rule.ClosesAt, rule.Capacity, rule.DaysAhead); err != nil {
+			return fmt.Errorf("save rules: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Service) Preview(ctx context.Context, install, serviceID uuid.UUID, kind string, value int64, refundHours int) (int64, string, error) {
@@ -274,7 +270,7 @@ func (s *Service) PublicCatalog(ctx context.Context, install uuid.UUID) (Catalog
 		deposit := DepositCents(service.PriceCents, rule)
 		catalog.Services = append(catalog.Services, CatalogService{
 			ID: service.ID, Name: service.Name, Minutes: service.Minutes,
-			PriceCents: service.PriceCents, DepositCents: deposit,
+			PriceCents: service.PriceCents, DepositCents: deposit, RefundHours: rule.RefundHours,
 			DepositText: DepositText(deposit, rule.RefundHours),
 		})
 	}
@@ -300,38 +296,17 @@ func (s *Service) Slots(ctx context.Context, install, serviceID uuid.UUID, date 
 	if err != nil {
 		return nil, fmt.Errorf("read service for slots: %w", err)
 	}
-	rule, err := s.Rules(ctx, install)
+	rule, err := readRules(ctx, s.db, install)
 	if err != nil {
 		return nil, err
 	}
-	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
-	end := start.AddDate(0, 0, 1)
 	var now time.Time
-	if err := s.db.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return nil, fmt.Errorf("read database time: %w", err)
 	}
-	rows, err := s.db.Query(ctx, `
-		SELECT starts_at, starts_at + make_interval(mins => minutes)
-		FROM appointments
-		WHERE install_id = $1
-		  AND starts_at < $3
-		  AND starts_at + make_interval(mins => minutes) > $2
-		  AND (status IN ('booked', 'arrived', 'paid') OR (status = 'held' AND hold_until > $4))`,
-		install, start, end, now)
+	busy, err := busyAppointments(ctx, s.db, install, day, now, loc)
 	if err != nil {
-		return nil, fmt.Errorf("read busy appointments: %w", err)
-	}
-	defer rows.Close()
-	busy := make([]Interval, 0)
-	for rows.Next() {
-		var interval Interval
-		if err := rows.Scan(&interval.Start, &interval.End); err != nil {
-			return nil, fmt.Errorf("scan busy appointment: %w", err)
-		}
-		busy = append(busy, interval)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read busy appointments: %w", err)
+		return nil, err
 	}
 	return FreeSlots(day, rule, serviceMinutes, busy, now, loc), nil
 }

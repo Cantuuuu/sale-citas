@@ -1,0 +1,411 @@
+package citas
+
+import (
+	"context"
+	cryptorand "crypto/rand"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"modulo/kit/sale"
+)
+
+const folioAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+type citasQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+type AppointmentProposal struct {
+	Folio      string
+	ProposalID string
+}
+
+type AppointmentSummary struct {
+	Folio        string    `json:"folio"`
+	ServiceName  string    `json:"service_name"`
+	StartsAt     time.Time `json:"starts_at"`
+	LocalDate    string    `json:"local_date"`
+	LocalTime    string    `json:"local_time"`
+	Minutes      int       `json:"minutes"`
+	PriceCents   int64     `json:"price_cents"`
+	DepositCents int64     `json:"deposit_cents"`
+	RestCents    int64     `json:"rest_cents"`
+	Status       string    `json:"status"`
+	StatusLabel  string    `json:"status_label"`
+	DepositText  string    `json:"deposit_text"`
+}
+
+type DepositChangedError struct {
+	PriceCents   int64
+	DepositCents int64
+	RefundHours  int
+	DepositText  string
+}
+
+func (e *DepositChangedError) Error() string {
+	return "El anticipo cambió. Revísalo y vuelve a apartar."
+}
+
+func readRules(ctx context.Context, queryer citasQueryer, install uuid.UUID) (Rule, error) {
+	var rule Rule
+	err := queryer.QueryRow(ctx, `
+		SELECT deposit_kind, deposit_value, refund_hours, open_days,
+		       to_char(opens_at, 'HH24:MI'), to_char(closes_at, 'HH24:MI'), capacity, days_ahead
+		FROM rules WHERE install_id = $1`, install,
+	).Scan(&rule.DepositKind, &rule.DepositValue, &rule.RefundHours, &rule.OpenDays,
+		&rule.OpensAt, &rule.ClosesAt, &rule.Capacity, &rule.DaysAhead)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return defaultRule(), nil
+	}
+	if err != nil {
+		return Rule{}, fmt.Errorf("read rules: %w", err)
+	}
+	if rule.OpenDays == nil {
+		rule.OpenDays = []int{}
+	}
+	return rule, nil
+}
+
+func busyAppointments(ctx context.Context, queryer citasQueryer, install uuid.UUID, date time.Time, now time.Time, loc *time.Location) ([]Interval, error) {
+	localDate := date.In(loc)
+	start := time.Date(localDate.Year(), localDate.Month(), localDate.Day(), 0, 0, 0, 0, loc)
+	end := start.AddDate(0, 0, 1)
+	rows, err := queryer.Query(ctx, `
+		SELECT starts_at, starts_at + make_interval(mins => minutes)
+		FROM appointments
+		WHERE install_id = $1
+		  AND starts_at < $3
+		  AND starts_at + make_interval(mins => minutes) > $2
+		  AND (status IN ('booked', 'arrived', 'paid') OR (status = 'held' AND hold_until > $4))`,
+		install, start, end, now)
+	if err != nil {
+		return nil, fmt.Errorf("read busy appointments: %w", err)
+	}
+	defer rows.Close()
+	busy := make([]Interval, 0)
+	for rows.Next() {
+		var interval Interval
+		if err := rows.Scan(&interval.Start, &interval.End); err != nil {
+			return nil, fmt.Errorf("scan busy appointment: %w", err)
+		}
+		busy = append(busy, interval)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read busy appointments: %w", err)
+	}
+	return busy, nil
+}
+
+func readBookableService(ctx context.Context, queryer citasQueryer, install, serviceID uuid.UUID) (ServiceItem, error) {
+	var service ServiceItem
+	err := queryer.QueryRow(ctx, `
+		SELECT id, name, minutes, price_cents
+		FROM services
+		WHERE install_id = $1 AND id = $2 AND active`, install, serviceID,
+	).Scan(&service.ID, &service.Name, &service.Minutes, &service.PriceCents)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ServiceItem{}, ErrNotFound
+	}
+	if err != nil {
+		return ServiceItem{}, fmt.Errorf("read service for appointment: %w", err)
+	}
+	return service, nil
+}
+
+func appointmentSlotAvailable(ctx context.Context, queryer citasQueryer, install uuid.UUID, service ServiceItem, rule Rule, startsAt, now time.Time, loc *time.Location) (bool, error) {
+	busy, err := busyAppointments(ctx, queryer, install, startsAt, now, loc)
+	if err != nil {
+		return false, err
+	}
+	localStart := startsAt.In(loc)
+	day := time.Date(localStart.Year(), localStart.Month(), localStart.Day(), 0, 0, 0, 0, loc)
+	for _, slot := range FreeSlots(day, rule, service.Minutes, busy, now, loc) {
+		if startsAt.Equal(slot) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func appointmentNow(ctx context.Context, queryer citasQueryer) (time.Time, error) {
+	var now time.Time
+	if err := queryer.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return time.Time{}, fmt.Errorf("read appointment time: %w", err)
+	}
+	return now, nil
+}
+
+func changedDepositQuote(service ServiceItem, rule Rule) *DepositChangedError {
+	deposit := DepositCents(service.PriceCents, rule)
+	return &DepositChangedError{
+		PriceCents: service.PriceCents, DepositCents: deposit, RefundHours: rule.RefundHours,
+		DepositText: DepositText(deposit, rule.RefundHours),
+	}
+}
+
+func quoteMatches(service ServiceItem, rule Rule, price, deposit int64, refundHours int) bool {
+	return service.PriceCents == price &&
+		DepositCents(service.PriceCents, rule) == deposit &&
+		rule.RefundHours == refundHours
+}
+
+func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, serviceID uuid.UUID, startsAt time.Time, expectedPrice, expectedDeposit int64, expectedRefundHours int) (AppointmentProposal, error) {
+	if install == uuid.Nil || serviceID == uuid.Nil || startsAt.IsZero() {
+		return AppointmentProposal{}, ErrInvalidAppointment
+	}
+	loc, err := time.LoadLocation("America/Mexico_City")
+	if err != nil {
+		return AppointmentProposal{}, fmt.Errorf("load Mexico City timezone: %w", err)
+	}
+	folio, err := newFolio()
+	if err != nil {
+		return AppointmentProposal{}, fmt.Errorf("generate appointment folio: %w", err)
+	}
+	appointmentID, chargeID := uuid.New(), uuid.New()
+
+	service, err := readBookableService(ctx, s.db, install, serviceID)
+	if err != nil {
+		return AppointmentProposal{}, err
+	}
+	rule, err := readRules(ctx, s.db, install)
+	if err != nil {
+		return AppointmentProposal{}, err
+	}
+	deposit := DepositCents(service.PriceCents, rule)
+	if !quoteMatches(service, rule, expectedPrice, expectedDeposit, expectedRefundHours) {
+		return AppointmentProposal{}, changedDepositQuote(service, rule)
+	}
+	now, err := appointmentNow(ctx, s.db)
+	if err != nil {
+		return AppointmentProposal{}, err
+	}
+	available, err := appointmentSlotAvailable(ctx, s.db, install, service, rule, startsAt, now, loc)
+	if err != nil {
+		return AppointmentProposal{}, err
+	}
+	if !available {
+		return AppointmentProposal{}, ErrSlotTaken
+	}
+	localStart := startsAt.In(loc)
+	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+		SessionToken: pass,
+		InstallID:    install,
+		AmountCents:  deposit,
+		Concept:      appointmentConcept(folio, localStart),
+		Metadata:     map[string]string{"charge_id": chargeID.String()},
+	})
+	if err != nil {
+		return AppointmentProposal{}, err
+	}
+
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock appointment booking: %w", err)
+		}
+		bookable, err := readBookableService(ctx, tx, install, serviceID)
+		if errors.Is(err, ErrNotFound) {
+			return ErrSlotTaken
+		}
+		if err != nil {
+			return err
+		}
+		currentRule, err := readRules(ctx, tx, install)
+		if err != nil {
+			return err
+		}
+		if !quoteMatches(bookable, currentRule, expectedPrice, expectedDeposit, expectedRefundHours) {
+			return changedDepositQuote(bookable, currentRule)
+		}
+		now, err := appointmentNow(ctx, tx)
+		if err != nil {
+			return err
+		}
+		available, err := appointmentSlotAvailable(ctx, tx, install, bookable, currentRule, startsAt, now, loc)
+		if err != nil {
+			return err
+		}
+		if !available {
+			return ErrSlotTaken
+		}
+		depositText := DepositText(deposit, currentRule.RefundHours)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO appointments (
+				id, install_id, folio, service_id, service_name, minutes, price_cents,
+				deposit_cents, refund_hours, deposit_text, starts_at, status, hold_until
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'held', $12)`,
+			appointmentID, install, folio, bookable.ID, bookable.Name, bookable.Minutes, bookable.PriceCents,
+			deposit, currentRule.RefundHours, depositText, startsAt, now.Add(10*time.Minute),
+		); err != nil {
+			return fmt.Errorf("insert appointment: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO charges (id, install_id, appointment_id, kind, source, amount_cents)
+			VALUES ($1, $2, $3, 'deposit', 'customer', $4)`,
+			chargeID, install, appointmentID, deposit,
+		); err != nil {
+			return fmt.Errorf("insert appointment deposit: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return AppointmentProposal{}, err
+	}
+	return AppointmentProposal{Folio: folio, ProposalID: proposalID}, nil
+}
+
+func (s *Service) Appointment(ctx context.Context, install uuid.UUID, folio string) (AppointmentSummary, error) {
+	loc, err := time.LoadLocation("America/Mexico_City")
+	if err != nil {
+		return AppointmentSummary{}, fmt.Errorf("load Mexico City timezone: %w", err)
+	}
+	var appointment AppointmentSummary
+	var holdActive bool
+	err = s.db.QueryRow(ctx, `
+		SELECT folio, service_name, starts_at, minutes, price_cents, deposit_cents, status,
+		       deposit_text, status = 'held' AND hold_until > clock_timestamp()
+		FROM appointments
+		WHERE install_id = $1 AND upper(folio) = upper($2)`,
+		install, strings.TrimSpace(folio),
+	).Scan(&appointment.Folio, &appointment.ServiceName, &appointment.StartsAt,
+		&appointment.Minutes, &appointment.PriceCents, &appointment.DepositCents,
+		&appointment.Status, &appointment.DepositText, &holdActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AppointmentSummary{}, ErrNotFound
+	}
+	if err != nil {
+		return AppointmentSummary{}, fmt.Errorf("read appointment: %w", err)
+	}
+	localStart := appointment.StartsAt.In(loc)
+	appointment.LocalDate = localStart.Format("2006-01-02")
+	appointment.LocalTime = localStart.Format("15:04")
+	appointment.RestCents = appointment.PriceCents - appointment.DepositCents
+	appointment.StatusLabel = appointmentStatusLabel(appointment.Status, holdActive)
+	return appointment, nil
+}
+
+func appointmentStatusLabel(status string, holdActive bool) string {
+	switch status {
+	case "held":
+		if holdActive {
+			return "Esperando el pago del anticipo"
+		}
+		return "El apartado venció"
+	case "booked":
+		return "Apartada"
+	case "paid":
+		return "Pagada"
+	default:
+		return "Cita no disponible"
+	}
+}
+
+func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) error {
+	chargeID, err := uuid.Parse(paid.Metadata["charge_id"])
+	if err != nil {
+		s.log.Warn("payment references an invalid charge", "install_id", paid.InstallID)
+		return nil
+	}
+	if err := lockInstall(ctx, tx, paid.InstallID); err != nil {
+		return fmt.Errorf("lock paid appointment: %w", err)
+	}
+	var appointmentID uuid.UUID
+	var kind string
+	var paymentID pgtype.UUID
+	err = tx.QueryRow(ctx, `
+		SELECT appointment_id, kind, payment_id
+		FROM charges WHERE id = $1 AND install_id = $2
+		FOR UPDATE`, chargeID, paid.InstallID).Scan(&appointmentID, &kind, &paymentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.log.Warn("payment references an unknown charge", "install_id", paid.InstallID, "charge_id", chargeID)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read paid appointment charge: %w", err)
+	}
+	if paymentID.Valid {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE charges SET payment_id = $3, paid_at = $4
+		WHERE id = $1 AND install_id = $2 AND payment_id IS NULL`,
+		chargeID, paid.InstallID, paid.PaymentID, paid.PaidAt); err != nil {
+		return fmt.Errorf("mark appointment charge paid: %w", err)
+	}
+	if kind == "rest" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE appointments SET status = 'paid'
+			WHERE install_id = $1 AND id = $2 AND status = 'booked'`,
+			paid.InstallID, appointmentID); err != nil {
+			return fmt.Errorf("mark appointment rest paid: %w", err)
+		}
+		return nil
+	}
+	if kind != "deposit" {
+		return nil
+	}
+
+	var appointmentStatus string
+	var startsAt time.Time
+	var minutes int
+	err = tx.QueryRow(ctx, `
+		SELECT status, starts_at, minutes FROM appointments
+		WHERE install_id = $1 AND id = $2 FOR UPDATE`,
+		paid.InstallID, appointmentID).Scan(&appointmentStatus, &startsAt, &minutes)
+	if err != nil {
+		return fmt.Errorf("read paid appointment: %w", err)
+	}
+	if appointmentStatus != "held" {
+		return nil
+	}
+	rule, err := readRules(ctx, tx, paid.InstallID)
+	if err != nil {
+		return err
+	}
+	var overlapping int
+	if err := tx.QueryRow(ctx, `
+		SELECT count(*)
+		FROM appointments
+		WHERE install_id = $1 AND id <> $2
+		  AND status IN ('booked', 'arrived', 'paid')
+		  AND starts_at < $4
+		  AND starts_at + make_interval(mins => minutes) > $3`,
+		paid.InstallID, appointmentID, startsAt, startsAt.Add(time.Duration(minutes)*time.Minute),
+	).Scan(&overlapping); err != nil {
+		return fmt.Errorf("count overlapping paid appointments: %w", err)
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE appointments SET status = 'booked', conflict = $3
+		WHERE install_id = $1 AND id = $2 AND status = 'held'`,
+		paid.InstallID, appointmentID, overlapping >= rule.Capacity)
+	if err != nil {
+		return fmt.Errorf("book paid appointment: %w", err)
+	}
+	return nil
+}
+
+func newFolio() (string, error) {
+	var folio strings.Builder
+	folio.WriteString("C-")
+	for range 6 {
+		index, err := cryptorand.Int(cryptorand.Reader, big.NewInt(int64(len(folioAlphabet))))
+		if err != nil {
+			return "", err
+		}
+		folio.WriteByte(folioAlphabet[index.Int64()])
+	}
+	return folio.String(), nil
+}
+
+func appointmentConcept(folio string, startsAt time.Time) string {
+	weekdays := [...]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}
+	return fmt.Sprintf("Anticipo %s · %s %d %02d:%02d", folio,
+		weekdays[startsAt.Weekday()], startsAt.Day(), startsAt.Hour(), startsAt.Minute())
+}

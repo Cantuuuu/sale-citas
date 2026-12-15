@@ -3,13 +3,65 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Agenda</title>
+    <title>Aparta tu cita</title>
     <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="customer.js"></script>
   </head>
-  <body>
+  <body data-sale-origin="{{.SaleOrigin}}">
     <main class="stack">
-      <h1>Elige un servicio</h1>
-      <p class="muted">La agenda estará disponible pronto.</p>
+      <header class="stack">
+        <h1>Aparta tu cita</h1>
+        <p class="muted">Elige un servicio, día y hora. Paga el anticipo para apartar.</p>
+      </header>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <p id="loading" class="muted">Cargando servicios…</p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <p id="catalog-empty" class="muted" hidden>No hay servicios disponibles.</p>
+      <section id="booking-flow" class="stack" hidden>
+        <label>
+          Servicio
+          <select id="service" required>
+            <option value="">Elige un servicio</option>
+          </select>
+        </label>
+        <fieldset id="day-step" class="stack" hidden>
+          <legend>Elige un día</legend>
+          <div id="day-list" class="choices"></div>
+        </fieldset>
+        <fieldset id="slot-step" class="stack" hidden>
+          <legend>Elige una hora</legend>
+          <div id="slot-list" class="choices"></div>
+        </fieldset>
+        <p id="slots-empty" class="muted" hidden>No hay horarios libres ese día.</p>
+        <section id="summary" class="card stack" hidden>
+          <h2>Resumen</h2>
+          <p><strong id="summary-service"></strong></p>
+          <p id="summary-date" class="muted"></p>
+          <p>Precio: <strong id="summary-price"></strong></p>
+          <p>Anticipo: <strong id="summary-deposit"></strong></p>
+          <p id="deposit-text" class="muted"></p>
+          <button id="book" class="primary" type="button">Apartar</button>
+        </section>
+      </section>
+      <section id="booking-result" class="card stack" hidden>
+        <h2 id="booking-heading">Tu folio</h2>
+        <p id="booking-message"></p>
+        <div id="booking-details" class="stack"></div>
+        <button id="book-another" type="button">Ver servicios</button>
+      </section>
+      <section id="lookup" class="card stack" hidden>
+        <h2>Ya tengo cita</h2>
+        <form id="lookup-form" class="stack">
+          <label>
+            Folio de tu cita
+            <input id="folio" name="folio" autocomplete="off" autocapitalize="characters" maxlength="8" required />
+          </label>
+          <button class="primary" type="submit">Consultar cita</button>
+        </form>
+        <div id="lookup-result" class="stack" hidden></div>
+        <button id="lookup-back" type="button">Ver servicios</button>
+      </section>
+      <button id="open-lookup" type="button">Ya tengo cita</button>
     </main>
   </body>
 </html>
