@@ -1,0 +1,193 @@
+package citas
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"modulo/kit/sale"
+)
+
+func (s *Service) Routes(mux *http.ServeMux) {
+	s.registerScreens(mux)
+	mux.HandleFunc("GET /catalog", s.publicCatalog)
+	mux.HandleFunc("GET /slots", s.publicSlots)
+	mux.HandleFunc("GET /settings/services", s.sale.AsMerchant(s.log, s.readServices))
+	mux.HandleFunc("POST /settings/services", s.sale.AsMerchant(s.log, s.addService))
+	mux.HandleFunc("PUT /settings/services/{id}", s.sale.AsMerchant(s.log, s.updateService))
+	mux.HandleFunc("DELETE /settings/services/{id}", s.sale.AsMerchant(s.log, s.deactivateService))
+	mux.HandleFunc("GET /settings/rules", s.sale.AsMerchant(s.log, s.readRules))
+	mux.HandleFunc("PUT /settings/rules", s.sale.AsMerchant(s.log, s.saveRules))
+	mux.HandleFunc("POST /settings/rules/preview", s.sale.AsMerchant(s.log, s.previewRules))
+}
+
+func (s *Service) readServices(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	services, err := s.ListServices(r.Context(), merchant.InstallID, false)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, map[string]any{"services": services})
+}
+
+func (s *Service) addService(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var service ServiceItem
+	if !sale.ReadJSON(w, r, &service) {
+		return
+	}
+	id, err := s.AddService(r.Context(), merchant.InstallID, service)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
+}
+
+func (s *Service) updateService(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos ese servicio.")
+		return
+	}
+	var in struct {
+		Name       string `json:"name"`
+		Minutes    int    `json:"minutes"`
+		PriceCents int64  `json:"price_cents"`
+		Active     *bool  `json:"active"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.Active == nil {
+		s.fail(w, ErrInvalidService)
+		return
+	}
+	if err := s.UpdateService(r.Context(), merchant.InstallID, id, ServiceItem{
+		Name: in.Name, Minutes: in.Minutes, PriceCents: in.PriceCents, Active: *in.Active,
+	}); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) deactivateService(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	id, err := parseID(r.PathValue("id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos ese servicio.")
+		return
+	}
+	if err := s.DeactivateService(r.Context(), merchant.InstallID, id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) readRules(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	rule, err := s.Rules(r.Context(), merchant.InstallID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, rule)
+}
+
+func (s *Service) saveRules(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var rule Rule
+	if !sale.ReadJSON(w, r, &rule) {
+		return
+	}
+	if err := s.SetRules(r.Context(), merchant.InstallID, rule); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) previewRules(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var in struct {
+		ServiceID    uuid.UUID `json:"service_id"`
+		DepositKind  string    `json:"deposit_kind"`
+		DepositValue int64     `json:"deposit_value"`
+		RefundHours  int       `json:"refund_hours"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.ServiceID == uuid.Nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Elige un servicio para ver el anticipo.")
+		return
+	}
+	deposit, text, err := s.Preview(r.Context(), merchant.InstallID, in.ServiceID, in.DepositKind, in.DepositValue, in.RefundHours)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, map[string]any{"deposit_cents": deposit, "deposit_text": text})
+}
+
+func (s *Service) publicCatalog(w http.ResponseWriter, r *http.Request) {
+	install, err := sale.InstallID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
+		return
+	}
+	catalog, err := s.PublicCatalog(r.Context(), install)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, catalog)
+}
+
+func (s *Service) publicSlots(w http.ResponseWriter, r *http.Request) {
+	install, err := sale.InstallID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
+		return
+	}
+	serviceID, err := parseID(r.URL.Query().Get("service_id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Elige un servicio y una fecha.")
+		return
+	}
+	slots, err := s.Slots(r.Context(), install, serviceID, r.URL.Query().Get("date"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if slots == nil {
+		slots = make([]time.Time, 0)
+	}
+	sale.Reply(w, http.StatusOK, slots)
+}
+
+func (s *Service) fail(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrInvalidService):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el nombre, la duración y el precio del servicio.")
+	case errors.Is(err, ErrInvalidRule):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el anticipo, los días y el horario.")
+	case errors.Is(err, ErrServiceLimit):
+		sale.ReplyError(w, http.StatusConflict, "Ya tienes 50 servicios activos.")
+	case errors.Is(err, ErrNotFound):
+		sale.ReplyError(w, http.StatusNotFound, "No encontramos ese servicio.")
+	case errors.Is(err, ErrInvalidDate):
+		sale.ReplyError(w, http.StatusBadRequest, "Elige una fecha válida.")
+	default:
+		s.log.Error("configurar citas", "error", err)
+		sale.ReplyError(w, http.StatusInternalServerError, "Algo falló. Intenta otra vez.")
+	}
+}
+
+func parseID(value string) (uuid.UUID, error) {
+	id, err := uuid.Parse(value)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid id: %w", err)
+	}
+	return id, nil
+}

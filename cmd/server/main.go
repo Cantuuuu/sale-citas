@@ -12,7 +12,7 @@ import (
 	"syscall"
 
 	"modulo"
-	"modulo/internal/propina"
+	"modulo/internal/citas"
 	"modulo/kit/sale"
 	"modulo/migrations"
 )
@@ -58,8 +58,8 @@ func run(log *slog.Logger, args []string) error {
 	if err != nil {
 		return err
 	}
-	tips := propina.New(db, client, origins, log)
-	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{sale.PaymentPaid: propina.MarkPaid})
+	module := citas.New(db, client, origins, log)
+	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{})
 	if err != nil {
 		return err
 	}
@@ -70,6 +70,6 @@ func run(log *slog.Logger, args []string) error {
 		mux.HandleFunc("GET /icon.png", sale.Icon(modulo.Icon))
 		mux.Handle("GET /ui/{file}", sale.UI())
 		mux.Handle("POST /events", events)
-		tips.Routes(mux)
+		module.Routes(mux)
 	}))
 }

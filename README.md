@@ -5,9 +5,9 @@
 **[Empieza](#empieza)** · **[Con Claude](#hazlo-tuyo-con-claude)** · **[A mano](#o-hazlo-a-mano)** · **[Comandos](#comandos)** · **[Publicar](#para-publicarlo)** · **[El contrato](kit/contract/README.md)**
 
 SALE es una forma de pagar con CoDi en México: escaneas un QR, aceptas en la app de tu banco y listo.
-Un **módulo** le agrega algo a ese pago: un menú, propina, puntos, un lector de códigos de barras para la caja. Vive en tu servidor y se conecta a SALE por red.
+Un **módulo** le agrega algo a ese pago. Este repositorio trae **Citas con anticipo**: el comercio configura servicios, reglas y horarios; SALE sigue cobrando desde la cuenta del negocio.
 
-Este repositorio trae todo para hacer el tuyo: un módulo de ejemplo que funciona (Propina), el contrato, piezas listas y **SALE completo en tu computadora**, con banco y dinero de mentira.
+También trae el contrato, piezas listas y **SALE completo en tu computadora**, con banco y dinero de mentira.
 
 <img src=".github/readme/pasos.png" width="100%" alt="1. Tu módulo dice cuánto. 2. SALE manda el cobro. 3. SALE te avisa que ya pagaron.">
 
@@ -41,14 +41,14 @@ Primero te dice si se puede. Luego lo planea contigo, lo construye con pruebas y
 
 ## O hazlo a mano
 
-| Dónde                 | Qué                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------ |
-| `sale.module.json`    | La ficha: nombre, ícono, pantallas y cómo te buscan. **Cambia el `id`**              |
-| `internal/propina/`   | El módulo de ejemplo. Sustitúyelo por el tuyo                                        |
-| `migrations/`         | Sus tablas                                                                           |
-| `e2e/propina.spec.ts` | Su prueba de punta a punta                                                           |
-| `kit/contract/`       | El contrato. Empieza por [lo que se puede y lo que no](kit/contract/capabilities.md) |
-| `kit/sale/`           | Piezas listas: firma, eventos, pantallas, estilos                                    |
+| Dónde               | Qué                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------ |
+| `sale.module.json`  | La ficha de Citas con anticipo: nombre, ícono, pantallas y cómo te buscan            |
+| `internal/citas/`   | Servicios, reglas, disponibilidad, pantallas y pruebas                               |
+| `migrations/`       | Las tablas del módulo                                                                |
+| `e2e/citas.spec.ts` | Su prueba de punta a punta                                                           |
+| `kit/contract/`     | El contrato. Empieza por [lo que se puede y lo que no](kit/contract/capabilities.md) |
+| `kit/sale/`         | Piezas listas: firma, eventos, pantallas, estilos                                    |
 
 ¿Otro lenguaje? También: el contrato es solo HTTP. Conserva `kit/`, `dev/`, `e2e/` y `sale.module.json`, escucha en el puerto 8782 y publica tu ficha. En el `Makefile` cambia lo que corren `run`, `check`, `test` y `audit`, y en `.github/actions/preparar` cambia Go por lo tuyo. `make e2e` te dice si cumples el contrato.
 

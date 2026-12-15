@@ -1,0 +1,295 @@
+import { attempt, call, pesos, ready, toCents } from "./ui/sale.js";
+
+const serviceForm = document.querySelector("#service-form");
+const rulesForm = document.querySelector("#rules-form");
+const serviceList = document.querySelector("#service-list");
+const serviceEmpty = document.querySelector("#service-empty");
+const addService = document.querySelector("#add-service");
+const previewService = document.querySelector("#preview-service");
+const previewText = document.querySelector("#deposit-preview");
+const rulesSaved = document.querySelector("#rules-saved");
+const retry = document.querySelector("#retry");
+let services = [];
+let previewRequest = 0;
+let readySent = false;
+
+function option(value, text) {
+  const item = document.createElement("option");
+  item.value = value;
+  item.textContent = text;
+  return item;
+}
+
+function fillTimes(select, includeEnd = false) {
+  const times = [];
+  for (let minute = includeEnd ? 30 : 0; minute < 24 * 60; minute += 30) {
+    const hour = String(Math.floor(minute / 60)).padStart(2, "0");
+    const rest = String(minute % 60).padStart(2, "0");
+    const value = `${hour}:${rest}`;
+    times.push(option(value, value));
+  }
+  if (includeEnd) times.push(option("24:00", "24:00"));
+  select.replaceChildren(...times);
+}
+
+function input(labelText, name, value, options = {}) {
+  const label = document.createElement("label");
+  label.textContent = labelText;
+  const field = document.createElement("input");
+  field.name = name;
+  field.value = value;
+  field.required = true;
+  Object.assign(field, options);
+  label.append(field);
+  return label;
+}
+
+function select(labelText, name, value, choices) {
+  const label = document.createElement("label");
+  label.textContent = labelText;
+  const field = document.createElement("select");
+  field.name = name;
+  field.required = true;
+  for (const [choiceValue, text] of choices) field.append(option(choiceValue, text));
+  field.value = value;
+  label.append(field);
+  return label;
+}
+
+function renderServices() {
+  serviceList.replaceChildren();
+  serviceEmpty.hidden = services.length > 0;
+  const activeCount = services.filter((service) => service.active).length;
+  addService.disabled = activeCount >= 50;
+  for (const service of services) {
+    const row = document.createElement("li");
+    row.className = "card stack";
+    const heading = document.createElement("div");
+    const name = document.createElement("strong");
+    name.textContent = service.name;
+    const details = document.createElement("span");
+    details.textContent = ` · ${service.minutes} min · ${pesos(service.price_cents)}`;
+    const status = document.createElement("span");
+    status.textContent = service.active ? "" : " · Inactivo";
+    heading.append(name, details, status);
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = `Editar ${service.name}`;
+    const form = document.createElement("form");
+    form.className = "stack";
+    form.hidden = true;
+    form.append(
+      input(`Nombre de ${service.name}`, "name", service.name, { maxLength: 40 }),
+      select(`Duración de ${service.name}`, "minutes", String(service.minutes), [
+        ["15", "15 minutos"],
+        ["30", "30 minutos"],
+        ["45", "45 minutos"],
+        ["60", "1 hora"],
+        ["90", "1 hora 30 minutos"],
+        ["120", "2 horas"],
+        ["180", "3 horas"],
+      ]),
+      input(`Precio de ${service.name} en pesos`, "price", (service.price_cents / 100).toFixed(2), {
+        type: "number",
+        min: 1,
+        max: 20000,
+        step: 0.01,
+      }),
+    );
+    const activeLabel = document.createElement("label");
+    const active = document.createElement("input");
+    active.type = "checkbox";
+    active.name = "active";
+    active.checked = service.active;
+    activeLabel.append(active, document.createTextNode(" Servicio activo"));
+    form.append(activeLabel);
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.textContent = "Guardar cambios";
+    form.append(save);
+    edit.addEventListener("click", () => {
+      form.hidden = !form.hidden;
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      attempt(async () => {
+        await call("PUT", `settings/services/${service.id}`, {
+          name: form.elements.name.value,
+          minutes: Number(form.elements.minutes.value),
+          price_cents: toCents(form.elements.price.value),
+          active: form.elements.active.checked,
+        });
+        await refreshServices();
+      });
+    });
+    row.append(heading, edit);
+    if (service.active) {
+      const deactivate = document.createElement("button");
+      deactivate.type = "button";
+      deactivate.textContent = `Desactivar ${service.name}`;
+      deactivate.addEventListener("click", () => {
+        attempt(async () => {
+          await call("DELETE", `settings/services/${service.id}`);
+          await refreshServices();
+        });
+      });
+      row.append(deactivate);
+    }
+    row.append(form);
+    serviceList.append(row);
+  }
+  renderPreviewServices();
+}
+
+function renderPreviewServices() {
+  const previous = previewService.value;
+  const active = services.filter((service) => service.active);
+  previewService.replaceChildren(...active.map((service) => option(service.id, service.name)));
+  previewService.disabled = active.length === 0;
+  if (active.some((service) => service.id === previous)) previewService.value = previous;
+  if (active.length === 0) previewText.textContent = "Agrega un servicio para ver el anticipo.";
+}
+
+async function refreshServices() {
+  const result = await call("GET", "settings/services");
+  services = result.services;
+  renderServices();
+  await refreshPreview();
+}
+
+function setDepositInput() {
+  const kind = rulesForm.elements.deposit_kind.value;
+  const value = rulesForm.elements.deposit_value;
+  const fixed = kind === "fixed";
+  value.min = fixed ? "1" : kind === "percent" ? "10" : "0";
+  value.max = fixed ? "5000" : kind === "percent" ? "100" : "0";
+  value.step = fixed ? "0.01" : "1";
+  value.disabled = kind === "full";
+  if (kind === "full") value.value = "0";
+  else if (value.value === "" || Number(value.value) === 0) value.value = "50";
+}
+
+function fillRules(rule) {
+  rulesForm.elements.deposit_kind.value = rule.deposit_kind;
+  setDepositInput();
+  rulesForm.elements.deposit_value.value =
+    rule.deposit_kind === "fixed"
+      ? (rule.deposit_value / 100).toFixed(2)
+      : String(rule.deposit_value);
+  rulesForm.elements.refund_hours.value = String(rule.refund_hours);
+  for (const day of rulesForm.querySelectorAll("[name=open_days]")) {
+    day.checked = rule.open_days.includes(Number(day.value));
+  }
+  rulesForm.elements.opens_at.value = rule.opens_at;
+  rulesForm.elements.closes_at.value = rule.closes_at;
+  rulesForm.elements.capacity.value = String(rule.capacity);
+  rulesForm.elements.days_ahead.value = String(rule.days_ahead);
+}
+
+function previewInput() {
+  const kind = rulesForm.elements.deposit_kind.value;
+  const rawValue = rulesForm.elements.deposit_value.value;
+  return {
+    deposit_kind: kind,
+    deposit_value: kind === "fixed" ? toCents(rawValue) : kind === "percent" ? Number(rawValue) : 0,
+    refund_hours: Number(rulesForm.elements.refund_hours.value),
+  };
+}
+
+function announceReady() {
+  if (readySent) return;
+  ready();
+  readySent = true;
+}
+
+async function refreshPreview() {
+  const service = services.find((item) => item.id === previewService.value && item.active);
+  if (!service) {
+    previewText.textContent = "Agrega un servicio para ver el anticipo.";
+    return;
+  }
+  const request = ++previewRequest;
+  try {
+    const result = await call("POST", "settings/rules/preview", {
+      service_id: service.id,
+      ...previewInput(),
+    });
+    if (request === previewRequest) previewText.textContent = result.deposit_text;
+  } catch (error) {
+    if (request === previewRequest) previewText.textContent = error.message;
+  }
+}
+
+function rulesPayload() {
+  const value = previewInput();
+  return {
+    ...value,
+    open_days: [...rulesForm.querySelectorAll("[name=open_days]:checked")].map((day) =>
+      Number(day.value),
+    ),
+    opens_at: rulesForm.elements.opens_at.value,
+    closes_at: rulesForm.elements.closes_at.value,
+    capacity: Number(rulesForm.elements.capacity.value),
+    days_ahead: Number(rulesForm.elements.days_ahead.value),
+  };
+}
+
+async function load() {
+  retry.hidden = true;
+  serviceList.setAttribute("aria-busy", "true");
+  try {
+    const [serviceResult, rule] = await Promise.all([
+      call("GET", "settings/services"),
+      call("GET", "settings/rules"),
+    ]);
+    services = serviceResult.services;
+    fillRules(rule);
+    serviceForm.inert = false;
+    rulesForm.inert = false;
+    serviceList.setAttribute("aria-busy", "false");
+    renderServices();
+    await refreshPreview();
+    announceReady();
+  } catch (error) {
+    retry.hidden = false;
+    serviceList.setAttribute("aria-busy", "false");
+    announceReady();
+    throw error;
+  }
+}
+
+serviceForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  attempt(async () => {
+    await call("POST", "settings/services", {
+      name: serviceForm.elements.name.value,
+      minutes: Number(serviceForm.elements.minutes.value),
+      price_cents: toCents(serviceForm.elements.price.value),
+    });
+    serviceForm.reset();
+    await refreshServices();
+  });
+});
+
+rulesForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  attempt(async () => {
+    await call("PUT", "settings/rules", rulesPayload());
+    rulesSaved.hidden = false;
+    await refreshPreview();
+  });
+});
+
+rulesForm.elements.deposit_kind.addEventListener("change", () => {
+  setDepositInput();
+  refreshPreview();
+});
+for (const field of rulesForm.querySelectorAll("[name=deposit_value], [name=refund_hours]")) {
+  field.addEventListener("input", refreshPreview);
+}
+previewService.addEventListener("change", refreshPreview);
+document.querySelector("#retry").addEventListener("click", () => attempt(load));
+fillTimes(rulesForm.elements.opens_at);
+fillTimes(rulesForm.elements.closes_at, true);
+attempt(load);
