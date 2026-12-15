@@ -261,6 +261,111 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 	return AppointmentProposal{Folio: folio, ProposalID: proposalID}, nil
 }
 
+var (
+	ErrRestAlreadyPaid = errors.New("appointment already paid")
+	ErrRestNotBooked   = errors.New("appointment is not booked")
+	ErrRestNoRemainder = errors.New("appointment has no remainder")
+)
+
+type restAppointment struct {
+	Folio        string
+	ServiceName  string
+	Status       string
+	PriceCents   int64
+	DepositCents int64
+}
+
+func readRestAppointment(ctx context.Context, queryer citasQueryer, install uuid.UUID, folio string) (restAppointment, error) {
+	var appointment restAppointment
+	err := queryer.QueryRow(ctx, `
+		SELECT folio, service_name, status, price_cents, deposit_cents
+		FROM appointments
+		WHERE install_id = $1 AND upper(folio) = upper($2)`,
+		install, strings.TrimSpace(folio),
+	).Scan(&appointment.Folio, &appointment.ServiceName, &appointment.Status,
+		&appointment.PriceCents, &appointment.DepositCents)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return restAppointment{}, ErrNotFound
+	}
+	if err != nil {
+		return restAppointment{}, fmt.Errorf("read appointment for rest: %w", err)
+	}
+	return appointment, nil
+}
+
+func restStateError(appointment restAppointment) error {
+	if appointment.Status == "paid" {
+		return ErrRestAlreadyPaid
+	}
+	if appointment.Status != "booked" {
+		return ErrRestNotBooked
+	}
+	if appointment.PriceCents <= appointment.DepositCents {
+		return ErrRestNoRemainder
+	}
+	return nil
+}
+
+func restConcept(folio, serviceName string) string {
+	prefix := "Resto " + folio + " · "
+	name := []rune(serviceName)
+	remaining := 40 - len([]rune(prefix))
+	if len(name) > remaining {
+		name = name[:remaining]
+	}
+	return prefix + string(name)
+}
+
+func (s *Service) ProposeRest(ctx context.Context, pass string, install uuid.UUID, folio, source string) (string, error) {
+	if install == uuid.Nil || folio == "" || (source != "customer" && source != "team") {
+		return "", ErrInvalidAppointment
+	}
+	appointment, err := readRestAppointment(ctx, s.db, install, folio)
+	if err != nil {
+		return "", err
+	}
+	if err := restStateError(appointment); err != nil {
+		return "", err
+	}
+	remainder := appointment.PriceCents - appointment.DepositCents
+	chargeID := uuid.New()
+	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+		SessionToken: pass,
+		InstallID:    install,
+		AmountCents:  remainder,
+		Concept:      restConcept(appointment.Folio, appointment.ServiceName),
+		Metadata:     map[string]string{"charge_id": chargeID.String()},
+	})
+	if err != nil {
+		return "", err
+	}
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock rest proposal: %w", err)
+		}
+		current, err := readRestAppointment(ctx, tx, install, folio)
+		if err != nil {
+			return err
+		}
+		if err := restStateError(current); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO charges (id, install_id, appointment_id, kind, source, amount_cents)
+			SELECT $1, $2, id, 'rest', $4, $5
+			FROM appointments
+			WHERE install_id = $2 AND upper(folio) = upper($3)`,
+			chargeID, install, folio, source, remainder); err != nil {
+			return fmt.Errorf("insert appointment rest charge: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return proposalID, nil
+}
+
 func (s *Service) Appointment(ctx context.Context, install uuid.UUID, folio string) (AppointmentSummary, error) {
 	loc, err := time.LoadLocation("America/Mexico_City")
 	if err != nil {
@@ -302,6 +407,16 @@ func appointmentStatusLabel(status string, holdActive bool) string {
 		return "Apartada"
 	case "paid":
 		return "Pagada"
+	case "refund_pending":
+		return "Por devolver"
+	case "refunded":
+		return "Devuelto"
+	case "cancelled":
+		return "Cancelada"
+	case "no_show":
+		return "No llegó"
+	case "arrived":
+		return "Llegó"
 	default:
 		return "Cita no disponible"
 	}
@@ -340,11 +455,24 @@ func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment)
 		return fmt.Errorf("mark appointment charge paid: %w", err)
 	}
 	if kind == "rest" {
-		if _, err := tx.Exec(ctx, `
-			UPDATE appointments SET status = 'paid'
-			WHERE install_id = $1 AND id = $2 AND status = 'booked'`,
-			paid.InstallID, appointmentID); err != nil {
-			return fmt.Errorf("mark appointment rest paid: %w", err)
+		var appointmentStatus string
+		if err := tx.QueryRow(ctx, `
+			SELECT status FROM appointments
+			WHERE install_id = $1 AND id = $2 FOR UPDATE`,
+			paid.InstallID, appointmentID).Scan(&appointmentStatus); err != nil {
+			return fmt.Errorf("read appointment for rest payment: %w", err)
+		}
+		if appointmentStatus == "booked" {
+			if _, err := tx.Exec(ctx, `
+				UPDATE appointments SET status = 'paid'
+				WHERE install_id = $1 AND id = $2 AND status = 'booked'`,
+				paid.InstallID, appointmentID); err != nil {
+				return fmt.Errorf("mark appointment rest paid: %w", err)
+			}
+		} else if _, err := tx.Exec(ctx, `
+			UPDATE charges SET extra = true WHERE id = $1 AND install_id = $2`,
+			chargeID, paid.InstallID); err != nil {
+			return fmt.Errorf("mark late rest charge extra: %w", err)
 		}
 		return nil
 	}
@@ -363,6 +491,11 @@ func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment)
 		return fmt.Errorf("read paid appointment: %w", err)
 	}
 	if appointmentStatus != "held" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE charges SET extra = true WHERE id = $1 AND install_id = $2`,
+			chargeID, paid.InstallID); err != nil {
+			return fmt.Errorf("mark late deposit extra: %w", err)
+		}
 		return nil
 	}
 	rule, err := readRules(ctx, tx, paid.InstallID)

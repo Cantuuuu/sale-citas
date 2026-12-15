@@ -112,7 +112,22 @@ function showSummary() {
   summary.hidden = false;
 }
 
-function appointmentDetails(container, appointment) {
+function pollRestPayment(folio, onPaid, remaining = 300) {
+  if (remaining <= 0) return;
+  setTimeout(async () => {
+    try {
+      const appointment = await findAppointment(folio);
+      if (appointment.status === "paid") {
+        onPaid(appointment);
+        return;
+      }
+      if (appointment.status !== "booked") return;
+    } catch {}
+    pollRestPayment(folio, onPaid, remaining - 1);
+  }, 2000);
+}
+
+function appointmentDetails(container, appointment, onRestPaid) {
   const details = [
     ["Servicio", appointment.service_name],
     ["Fecha", formatDay(appointment.local_date)],
@@ -134,6 +149,37 @@ function appointmentDetails(container, appointment) {
   policy.className = "muted";
   policy.textContent = appointment.deposit_text;
   container.append(policy);
+  if (appointment.status === "booked" && appointment.rest_cents > 0) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "primary";
+    button.textContent = `Pagar el resto ${pesos(appointment.rest_cents)}`;
+    button.addEventListener("click", () =>
+      attempt(async () => {
+        button.disabled = true;
+        try {
+          const proposal = await call(
+            "POST",
+            `appointments/${encodeURIComponent(appointment.folio)}/rest`,
+            { install_id: installID },
+          );
+          const waiting = document.createElement("p");
+          waiting.className = "muted";
+          waiting.textContent = "Esperando el pago del resto…";
+          button.after(waiting);
+          parent.postMessage(
+            { type: "sale:proposal", proposalId: proposal.proposal_id },
+            document.body.dataset.saleOrigin,
+          );
+          pollRestPayment(appointment.folio, onRestPaid);
+        } catch (error) {
+          button.disabled = false;
+          throw error;
+        }
+      }),
+    );
+    container.append(button);
+  }
 }
 
 async function findAppointment(folio) {
@@ -163,14 +209,29 @@ function clearSavedFolio() {
 
 function showBooking(appointment, folio) {
   bookingHeading.textContent =
-    appointment.status === "booked" ? "Listo, tu cita quedó apartada" : "Tu folio";
+    appointment.status === "booked"
+      ? "Listo, tu cita quedó apartada"
+      : appointment.status === "paid"
+        ? "Listo, tu cita quedó pagada"
+        : "Tu folio";
   bookingMessage.textContent = `Tu folio: ${folio}. Guárdalo para tu cita.`;
   bookingDetails.replaceChildren();
-  appointmentDetails(bookingDetails, appointment);
+  appointmentDetails(bookingDetails, appointment, (updated) => showBooking(updated, folio));
   bookingResult.hidden = false;
   bookingFlow.hidden = true;
   lookup.hidden = true;
   openLookup.hidden = false;
+}
+
+function showLookup(appointment, paymentComplete = false) {
+  const heading = document.createElement("h3");
+  heading.textContent =
+    paymentComplete || appointment.status === "paid"
+      ? "Listo, quedó pagada"
+      : appointment.status_label;
+  lookupResult.replaceChildren(heading);
+  appointmentDetails(lookupResult, appointment, (updated) => showLookup(updated, true));
+  lookupResult.hidden = false;
 }
 
 async function refreshBooking(folio, remaining = 300) {
@@ -280,11 +341,7 @@ lookupForm.addEventListener("submit", (event) => {
   attempt(async () => {
     const folio = lookupForm.elements.folio.value.trim().toUpperCase();
     const appointment = await findAppointment(folio);
-    const heading = document.createElement("h3");
-    heading.textContent = appointment.status_label;
-    lookupResult.replaceChildren(heading);
-    appointmentDetails(lookupResult, appointment);
-    lookupResult.hidden = false;
+    showLookup(appointment);
   });
 });
 

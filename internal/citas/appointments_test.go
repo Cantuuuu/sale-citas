@@ -105,6 +105,37 @@ func (f appointmentFixture) chargeID(t *testing.T, proposal appointmentProposal)
 	return id
 }
 
+func (f appointmentFixture) requestRest(t *testing.T, route, folio string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]uuid.UUID{"install_id": f.install})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f.app.request("POST", route+"/"+url.PathEscape(folio)+"/rest", string(body))
+}
+
+func (f appointmentFixture) restChargeID(t *testing.T, folio string) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	if err := f.app.db.QueryRow(t.Context(), `
+		SELECT c.id FROM charges c
+		JOIN appointments a ON a.install_id = c.install_id AND a.id = c.appointment_id
+		WHERE a.install_id = $1 AND a.folio = $2 AND c.kind = 'rest'`,
+		f.install, folio).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func (f appointmentFixture) bookAndPay(t *testing.T, startsAt time.Time) appointmentProposal {
+	t.Helper()
+	proposal := f.book(t, startsAt)
+	if status := sendAppointmentPayment(t, f.app, uuid.NewString(), f.install, uuid.New(), f.chargeID(t, proposal)); status != http.StatusNoContent {
+		t.Fatalf("deposit payment.paid = %d", status)
+	}
+	return proposal
+}
+
 func (f appointmentFixture) setHoldExpired(t *testing.T, folio string) {
 	t.Helper()
 	if _, err := f.app.db.Exec(t.Context(), `
@@ -677,29 +708,167 @@ func TestLateAppointmentPaymentBooksAfterExpiry(t *testing.T) {
 
 func TestAppointmentRestPaymentMarksBookedAppointmentPaid(t *testing.T) {
 	fixture := newAppointmentFixture(t, 1)
-	proposal := fixture.book(t, fixture.startsAt)
-	if status := sendAppointmentPayment(t, fixture.app, "evt_citas_deposit", fixture.install, uuid.New(), fixture.chargeID(t, proposal)); status != http.StatusNoContent {
-		t.Fatalf("deposit payment.paid = %d", status)
+	proposal := fixture.bookAndPay(t, fixture.startsAt)
+	response := fixture.requestRest(t, "/appointments", proposal.Folio)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("propose rest = %d %s", response.Code, response.Body)
 	}
-	var appointmentID uuid.UUID
-	if err := fixture.app.db.QueryRow(t.Context(), `
-		SELECT id FROM appointments WHERE install_id = $1 AND folio = $2`,
-		fixture.install, proposal.Folio).Scan(&appointmentID); err != nil {
-		t.Fatal(err)
-	}
-	restChargeID := uuid.New()
-	if _, err := fixture.app.db.Exec(t.Context(), `
-		INSERT INTO charges (id, install_id, appointment_id, kind, source, amount_cents)
-		VALUES ($1, $2, $3, 'rest', 'team', 15000)`,
-		restChargeID, fixture.install, appointmentID); err != nil {
-		t.Fatal(err)
-	}
+	restChargeID := fixture.restChargeID(t, proposal.Folio)
 	if status := sendAppointmentPayment(t, fixture.app, "evt_citas_rest", fixture.install, uuid.New(), restChargeID); status != http.StatusNoContent {
 		t.Fatalf("rest payment.paid = %d", status)
 	}
 	appointmentStatus, conflict := fixture.status(t, proposal.Folio)
 	if appointmentStatus != "paid" || conflict {
 		t.Fatalf("appointment = %s, conflict %v; want paid without conflict", appointmentStatus, conflict)
+	}
+	var extra bool
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT extra FROM charges WHERE id = $1`, restChargeID).Scan(&extra); err != nil || extra {
+		t.Fatalf("ordinary rest charge extra = %v, err %v", extra, err)
+	}
+}
+
+func TestRestProposalRequiresBookedAppointment(t *testing.T) {
+	fixture := newAppointmentFixture(t, 1)
+	proposal := fixture.book(t, fixture.startsAt)
+	response := fixture.requestRest(t, "/appointments", proposal.Folio)
+	var reply struct {
+		Error string `json:"error"`
+	}
+	if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &reply) != nil ||
+		reply.Error != "Esta cita no está apartada" {
+		t.Fatalf("rest on held appointment = %d %s", response.Code, response.Body)
+	}
+	if len(fixture.app.core.Proposals()) != 1 {
+		t.Fatalf("unbooked appointment proposed rest: %d proposals", len(fixture.app.core.Proposals()))
+	}
+	if _, err := fixture.app.db.Exec(t.Context(), `
+		UPDATE appointments SET status = 'paid'
+		WHERE install_id = $1 AND folio = $2`, fixture.install, proposal.Folio); err != nil {
+		t.Fatal(err)
+	}
+	response = fixture.requestRest(t, "/team/appointments", proposal.Folio)
+	if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &reply) != nil ||
+		reply.Error != "Esta cita ya está pagada" {
+		t.Fatalf("rest on paid appointment = %d %s", response.Code, response.Body)
+	}
+	if len(fixture.app.core.Proposals()) != 1 {
+		t.Fatalf("paid appointment proposed rest: %d proposals", len(fixture.app.core.Proposals()))
+	}
+}
+
+func TestRestProposalRequiresPositiveRemainder(t *testing.T) {
+	fixture := newAppointmentFixture(t, 1)
+	rules := `{"deposit_kind":"fixed","deposit_value":20000,"refund_hours":3,"open_days":[1,2,3,4,5,6,7],"opens_at":"10:00","closes_at":"19:00","capacity":1,"days_ahead":14}`
+	if response := fixture.app.request("PUT", "/settings/rules", rules); response.Code != http.StatusNoContent {
+		t.Fatalf("save full-deposit rules = %d %s", response.Code, response.Body)
+	}
+	body, err := json.Marshal(map[string]any{
+		"install_id": fixture.install, "service_id": fixture.serviceID,
+		"starts_at": fixture.startsAt, "price_cents": 20000, "deposit_cents": 20000, "refund_hours": 3,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := fixture.app.request("POST", "/appointments", string(body))
+	var proposal appointmentProposal
+	if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &proposal) != nil {
+		t.Fatalf("book full-deposit appointment = %d %s", response.Code, response.Body)
+	}
+	if status := sendAppointmentPayment(t, fixture.app, "evt_citas_full_deposit", fixture.install, uuid.New(), fixture.chargeID(t, proposal)); status != http.StatusNoContent {
+		t.Fatalf("deposit payment.paid = %d", status)
+	}
+	response = fixture.requestRest(t, "/appointments", proposal.Folio)
+	var reply struct {
+		Error string `json:"error"`
+	}
+	if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &reply) != nil ||
+		reply.Error != "Esta cita no tiene resto pendiente." {
+		t.Fatalf("rest on fully paid appointment = %d %s", response.Code, response.Body)
+	}
+	if len(fixture.app.core.Proposals()) != 1 {
+		t.Fatalf("zero-remainder appointment proposed rest: %d proposals", len(fixture.app.core.Proposals()))
+	}
+}
+
+func TestRestProposalsUseCustomerAndTeamSourcesAndShortConcept(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		route  string
+		source string
+	}{
+		{name: "customer", route: "/appointments", source: "customer"},
+		{name: "team", route: "/team/appointments", source: "team"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newAppointmentFixture(t, 1)
+			proposal := fixture.bookAndPay(t, fixture.startsAt)
+			serviceName := strings.Repeat("é", 40)
+			if _, err := fixture.app.db.Exec(t.Context(), `
+				UPDATE appointments SET service_name = $3
+				WHERE install_id = $1 AND folio = $2`, fixture.install, proposal.Folio, serviceName); err != nil {
+				t.Fatal(err)
+			}
+			response := fixture.requestRest(t, test.route, proposal.Folio)
+			var reply appointmentProposal
+			if response.Code != http.StatusCreated || json.Unmarshal(response.Body.Bytes(), &reply) != nil || reply.ProposalID == "" {
+				t.Fatalf("propose %s rest = %d %s", test.source, response.Code, response.Body)
+			}
+			proposals := fixture.app.core.Proposals()
+			if len(proposals) != 2 {
+				t.Fatalf("SALE received %d proposals, want deposit and rest", len(proposals))
+			}
+			rest := proposals[1]
+			prefix := "Resto " + proposal.Folio + " · "
+			if rest.AmountCents != 15000 || rest.Metadata["charge_id"] == "" ||
+				rest.Concept != prefix+strings.Repeat("é", 23) || utf8.RuneCountInString(rest.Concept) > 40 {
+				t.Fatalf("rest proposal = %+v", rest)
+			}
+			var kind, source string
+			var amount int64
+			if err := fixture.app.db.QueryRow(t.Context(), `
+				SELECT kind, source, amount_cents FROM charges WHERE id = $1`,
+				rest.Metadata["charge_id"]).Scan(&kind, &source, &amount); err != nil {
+				t.Fatal(err)
+			}
+			if kind != "rest" || source != test.source || amount != 15000 {
+				t.Fatalf("rest charge = %s/%s/$%d, want rest/%s/$15000", kind, source, amount, test.source)
+			}
+		})
+	}
+}
+
+func TestRestPaymentAfterCashIsExtra(t *testing.T) {
+	fixture := newAppointmentFixture(t, 1)
+	proposal := fixture.bookAndPay(t, fixture.startsAt)
+	if response := fixture.requestRest(t, "/appointments", proposal.Folio); response.Code != http.StatusCreated {
+		t.Fatalf("propose rest = %d %s", response.Code, response.Body)
+	}
+	restChargeID := fixture.restChargeID(t, proposal.Folio)
+	if _, err := fixture.app.db.Exec(t.Context(), `
+		UPDATE appointments SET status = 'paid'
+		WHERE install_id = $1 AND folio = $2`, fixture.install, proposal.Folio); err != nil {
+		t.Fatal(err)
+	}
+	var appointmentID uuid.UUID
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT id FROM appointments WHERE install_id = $1 AND folio = $2`, fixture.install, proposal.Folio).Scan(&appointmentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.app.db.Exec(t.Context(), `
+		INSERT INTO charges (id, install_id, appointment_id, kind, source, amount_cents, paid_at)
+		VALUES ($1, $2, $3, 'rest', 'cash', 15000, now())`,
+		uuid.New(), fixture.install, appointmentID); err != nil {
+		t.Fatal(err)
+	}
+	if status := sendAppointmentPayment(t, fixture.app, "evt_citas_rest_after_cash", fixture.install, uuid.New(), restChargeID); status != http.StatusNoContent {
+		t.Fatalf("late rest payment.paid = %d", status)
+	}
+	appointmentStatus, _ := fixture.status(t, proposal.Folio)
+	var extra bool
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT extra FROM charges WHERE id = $1`, restChargeID).Scan(&extra); err != nil {
+		t.Fatal(err)
+	}
+	if appointmentStatus != "paid" || !extra {
+		t.Fatalf("late rest payment left appointment %s and extra=%t", appointmentStatus, extra)
 	}
 }
 
@@ -737,13 +906,14 @@ func TestPaidAppointmentDoesNotChangeNonHeldStatus(t *testing.T) {
 		t.Fatalf("late payment changed appointment to %s, conflict %v", appointmentStatus, conflict)
 	}
 	var paymentID uuid.UUID
+	var extra bool
 	if err := fixture.app.db.QueryRow(t.Context(), `
-		SELECT payment_id FROM charges WHERE id = $1 AND install_id = $2`,
-		chargeID, fixture.install).Scan(&paymentID); err != nil {
+		SELECT payment_id, extra FROM charges WHERE id = $1 AND install_id = $2`,
+		chargeID, fixture.install).Scan(&paymentID, &extra); err != nil {
 		t.Fatal(err)
 	}
-	if paymentID == uuid.Nil {
-		t.Fatal("late payment was not recorded on the charge")
+	if paymentID == uuid.Nil || !extra {
+		t.Fatalf("late payment has payment_id %s and extra=%t", paymentID, extra)
 	}
 }
 

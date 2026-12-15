@@ -9,9 +9,31 @@ const previewService = document.querySelector("#preview-service");
 const previewText = document.querySelector("#deposit-preview");
 const rulesSaved = document.querySelector("#rules-saved");
 const retry = document.querySelector("#retry");
+const agendaDateLabel = document.querySelector("#agenda-date");
+const agendaLoading = document.querySelector("#agenda-loading");
+const agendaEmpty = document.querySelector("#agenda-empty");
+const agendaAppointments = document.querySelector("#agenda-appointments");
+const rearrangeEmpty = document.querySelector("#rearrange-empty");
+const rearrangeAppointments = document.querySelector("#rearrange-appointments");
+const agendaControls = [...document.querySelectorAll("[data-agenda-control]")];
 let services = [];
 let previewRequest = 0;
+let agendaRequest = 0;
+let agendaDate = "";
 let readySent = false;
+const agendaDateFormatter = new Intl.DateTimeFormat("es-MX", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const agendaDayFormatter = new Intl.DateTimeFormat("es-MX", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
 
 function option(value, text) {
   const item = document.createElement("option");
@@ -54,6 +76,192 @@ function select(labelText, name, value, choices) {
   field.value = value;
   label.append(field);
   return label;
+}
+
+function button(text, onClick) {
+  const element = document.createElement("button");
+  element.type = "button";
+  element.textContent = text;
+  element.addEventListener("click", onClick);
+  return element;
+}
+
+function formatAgendaDate(value) {
+  return agendaDateFormatter.format(new Date(`${value}T12:00:00Z`));
+}
+
+function formatAgendaDay(value) {
+  return agendaDayFormatter.format(new Date(`${value}T12:00:00Z`));
+}
+
+function shiftDate(value, days) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+function appointmentAction(path, body) {
+  return async () => {
+    await call("POST", path, body);
+    await refreshAgenda(agendaDate);
+  };
+}
+
+function renderAppointment(appointment, showDate = false) {
+  const card = document.createElement("li");
+  card.className = "card stack";
+  card.dataset.appointmentId = appointment.id;
+  card.dataset.folio = appointment.folio;
+
+  const heading = document.createElement("h4");
+  const date = showDate ? `${formatAgendaDay(appointment.local_date)} · ` : "";
+  heading.textContent = `${date}${appointment.local_time} · ${appointment.service_name}`;
+  const folio = document.createElement("p");
+  folio.textContent = `Folio: ${appointment.folio}`;
+  const status = document.createElement("p");
+  status.textContent = appointment.status_label;
+  const amounts = document.createElement("p");
+  if (appointment.status === "paid") {
+    amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)} · Resto pagado`;
+  } else if (["cancelled", "refund_pending", "refunded", "no_show"].includes(appointment.status)) {
+    amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)}`;
+  } else {
+    amounts.textContent = `Anticipo: ${pesos(appointment.deposit_cents)} · Resto: ${pesos(appointment.rest_cents)}`;
+  }
+  card.append(heading, folio, status, amounts);
+
+  if (appointment.conflict) {
+    const warning = document.createElement("p");
+    warning.className = "problem";
+    warning.textContent = "Hay otra cita en este horario. Reacomódala con el cliente.";
+    card.append(warning);
+  }
+
+  if (appointment.status === "booked") {
+    const cancelActions = document.createElement("div");
+    cancelActions.className = "stack";
+    cancelActions.hidden = true;
+    const hint = document.createElement("p");
+    hint.className = "muted";
+    hint.textContent = appointment.refund_suggested
+      ? "Según tu política, toca devolverlo."
+      : "Según tu política, no se devuelve.";
+    cancelActions.append(
+      hint,
+      button(`Cancelar y devolver ${pesos(appointment.deposit_cents)}`, () =>
+        attempt(
+          appointmentAction(`settings/appointments/${appointment.id}/cancel`, { refund: true }),
+        ),
+      ),
+      button("Cancelar sin devolver", () =>
+        attempt(
+          appointmentAction(`settings/appointments/${appointment.id}/cancel`, { refund: false }),
+        ),
+      ),
+    );
+    card.append(
+      button("Cancelar cita", () => {
+        cancelActions.hidden = !cancelActions.hidden;
+      }),
+      cancelActions,
+    );
+
+    if (appointment.rest_cents > 0) {
+      const cashConfirmation = document.createElement("div");
+      cashConfirmation.className = "stack";
+      cashConfirmation.hidden = true;
+      const question = document.createElement("p");
+      question.textContent = `¿Te pagaron ${pesos(appointment.rest_cents)} en efectivo?`;
+      cashConfirmation.append(
+        question,
+        button("Confirmar efectivo", () =>
+          attempt(
+            appointmentAction(`settings/appointments/${appointment.id}/cash`, {
+              amount_cents: appointment.rest_cents,
+            }),
+          ),
+        ),
+        button("Volver", () => {
+          cashConfirmation.hidden = true;
+        }),
+      );
+      card.append(
+        button("Pagó en efectivo", () => {
+          cashConfirmation.hidden = !cashConfirmation.hidden;
+        }),
+        cashConfirmation,
+      );
+    }
+
+    if (new Date(appointment.starts_at).getTime() <= Date.now()) {
+      const noShowConfirmation = document.createElement("div");
+      noShowConfirmation.className = "stack";
+      noShowConfirmation.hidden = true;
+      const question = document.createElement("p");
+      question.textContent = "¿Confirmas que no llegó?";
+      noShowConfirmation.append(
+        question,
+        button("Sí, marcar no llegó", () =>
+          attempt(appointmentAction(`settings/appointments/${appointment.id}/no-show`)),
+        ),
+        button("Volver", () => {
+          noShowConfirmation.hidden = true;
+        }),
+      );
+      card.append(
+        button("Marcar no llegó", () => {
+          noShowConfirmation.hidden = !noShowConfirmation.hidden;
+        }),
+        noShowConfirmation,
+      );
+    }
+  }
+
+  if (appointment.status === "refund_pending") {
+    const instruction = document.createElement("p");
+    instruction.textContent = `Devuélvele ${pesos(appointment.deposit_cents)} desde tu cuenta de SALE.`;
+    card.append(
+      instruction,
+      button("Ya lo devolví", () =>
+        attempt(appointmentAction(`settings/appointments/${appointment.id}/refunded`)),
+      ),
+    );
+  }
+  return card;
+}
+
+function renderAgenda(agenda) {
+  agendaDate = agenda.date;
+  agendaDateLabel.dataset.date = agenda.date;
+  agendaDateLabel.textContent = formatAgendaDate(agenda.date);
+  agendaAppointments.replaceChildren(
+    ...agenda.appointments.map((appointment) => renderAppointment(appointment)),
+  );
+  agendaEmpty.hidden = agenda.appointments.length > 0;
+  rearrangeAppointments.replaceChildren(
+    ...agenda.to_rearrange.map((appointment) => renderAppointment(appointment, true)),
+  );
+  rearrangeEmpty.hidden = agenda.to_rearrange.length > 0;
+}
+
+function setAgendaLoading(loading) {
+  agendaLoading.hidden = !loading;
+  agendaAppointments.setAttribute("aria-busy", String(loading));
+  for (const control of agendaControls) {
+    control.disabled =
+      loading || (!agendaDate && !["agenda-today", "agenda-refresh"].includes(control.id));
+  }
+}
+
+async function refreshAgenda(date = agendaDate || null) {
+  const request = ++agendaRequest;
+  setAgendaLoading(true);
+  try {
+    const query = date ? `?date=${encodeURIComponent(date)}` : "";
+    const agenda = await call("GET", `settings/agenda${query}`);
+    if (request === agendaRequest) renderAgenda(agenda);
+  } finally {
+    if (request === agendaRequest) setAgendaLoading(false);
+  }
 }
 
 function renderServices() {
@@ -250,6 +458,7 @@ async function load() {
     serviceList.setAttribute("aria-busy", "false");
     renderServices();
     await refreshPreview();
+    await refreshAgenda(null);
     announceReady();
   } catch (error) {
     retry.hidden = false;
@@ -289,6 +498,18 @@ for (const field of rulesForm.querySelectorAll("[name=deposit_value], [name=refu
   field.addEventListener("input", refreshPreview);
 }
 previewService.addEventListener("change", refreshPreview);
+document
+  .querySelector("#agenda-prev")
+  .addEventListener("click", () => attempt(() => refreshAgenda(shiftDate(agendaDate, -1))));
+document
+  .querySelector("#agenda-today")
+  .addEventListener("click", () => attempt(() => refreshAgenda(null)));
+document
+  .querySelector("#agenda-next")
+  .addEventListener("click", () => attempt(() => refreshAgenda(shiftDate(agendaDate, 1))));
+document
+  .querySelector("#agenda-refresh")
+  .addEventListener("click", () => attempt(() => refreshAgenda(agendaDate)));
 document.querySelector("#retry").addEventListener("click", () => attempt(load));
 fillTimes(rulesForm.elements.opens_at);
 fillTimes(rulesForm.elements.closes_at, true);

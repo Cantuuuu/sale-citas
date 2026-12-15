@@ -105,6 +105,24 @@
           <p id="deposit-preview" role="status" aria-live="polite">Agrega un servicio para ver el anticipo.</p>
         </div>
       </section>
+      <section id="agenda" class="card stack">
+        <h2>Agenda</h2>
+        <div class="choices" aria-label="Cambiar día">
+          <button id="agenda-prev" type="button" data-agenda-control aria-label="Día anterior">‹</button>
+          <button id="agenda-today" type="button" data-agenda-control>Hoy</button>
+          <button id="agenda-next" type="button" data-agenda-control aria-label="Día siguiente">›</button>
+          <button id="agenda-refresh" type="button" data-agenda-control>Actualizar agenda</button>
+        </div>
+        <h3 id="agenda-date" data-date=""></h3>
+        <p id="agenda-loading" class="muted" role="status" hidden>Cargando agenda…</p>
+        <p id="agenda-empty" class="muted" hidden>No hay citas este día.</p>
+        <ul id="agenda-appointments" class="stack" aria-label="Citas del día" aria-busy="true"></ul>
+        <section class="stack">
+          <h3>Por reacomodar</h3>
+          <p id="rearrange-empty" class="muted" hidden>No hay citas por reacomodar.</p>
+          <ul id="rearrange-appointments" class="stack" aria-label="Citas por reacomodar"></ul>
+        </section>
+      </section>
     </main>
   </body>
 </html>
