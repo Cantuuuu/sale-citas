@@ -35,9 +35,10 @@ func (s *Service) publicScreen(w http.ResponseWriter, r *http.Request, page, ori
 }
 
 func (s *Service) serveAsset(w http.ResponseWriter, r *http.Request) {
-	if r.PathValue("asset") != "settings.js" {
+	switch r.PathValue("asset") {
+	case "settings.js", "customer.js":
+		http.ServeFileFS(w, r, screenFiles, "screens/"+r.PathValue("asset"))
+	default:
 		http.NotFound(w, r)
-		return
 	}
-	http.ServeFileFS(w, r, screenFiles, "screens/settings.js")
 }

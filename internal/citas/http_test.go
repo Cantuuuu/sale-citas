@@ -24,6 +24,7 @@ type testApp struct {
 	core   *saletest.Core
 	db     *pgxpool.Pool
 	routes *http.ServeMux
+	events http.Handler
 }
 
 func newTestApp(t *testing.T) *testApp {
@@ -37,7 +38,13 @@ func newTestApp(t *testing.T) *testApp {
 	service := citas.New(db, core.Client(t, "citas"), origins, slog.New(slog.DiscardHandler))
 	routes := http.NewServeMux()
 	service.Routes(routes)
-	return &testApp{core: core, db: db, routes: routes}
+	events, err := sale.Receiver(db, slog.New(slog.DiscardHandler), "citas", saletest.Secret, sale.Handlers{
+		sale.PaymentPaid: service.PaymentPaid,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testApp{core: core, db: db, routes: routes, events: events}
 }
 
 func (a *testApp) request(method, path, body string) *httptest.ResponseRecorder {
