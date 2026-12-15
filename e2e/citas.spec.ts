@@ -175,6 +175,14 @@ test("el cliente aparta Corte, paga el anticipo y consulta su folio", async ({ b
 
   const customer = await context.newPage();
   await customer.addInitScript(() => {
+    if (window.parent !== window) {
+      Object.defineProperty(window, "sessionStorage", {
+        configurable: true,
+        get() {
+          throw new DOMException("Blocked", "SecurityError");
+        },
+      });
+    }
     window.addEventListener("message", (event) => {
       if (event.data?.type === "sale:ready") document.documentElement.dataset.saleReady = "true";
     });

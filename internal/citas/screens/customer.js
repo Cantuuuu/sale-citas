@@ -141,6 +141,26 @@ async function findAppointment(folio) {
   return call("GET", `appointments/${encodeURIComponent(folio)}?${query}`);
 }
 
+function readSavedFolio() {
+  try {
+    return sessionStorage.getItem("citas-folio");
+  } catch {
+    return null;
+  }
+}
+
+function saveFolio(folio) {
+  try {
+    sessionStorage.setItem("citas-folio", folio);
+  } catch {}
+}
+
+function clearSavedFolio() {
+  try {
+    sessionStorage.removeItem("citas-folio");
+  } catch {}
+}
+
 function showBooking(appointment, folio) {
   bookingHeading.textContent =
     appointment.status === "booked" ? "Listo, tu cita quedó apartada" : "Tu folio";
@@ -170,7 +190,7 @@ async function refreshBooking(folio, remaining = 300) {
 
 function showBookingResult(response) {
   if (bookingPoll) clearTimeout(bookingPoll);
-  sessionStorage.setItem("citas-folio", response.folio);
+  saveFolio(response.folio);
   bookingHeading.textContent = "Tu folio";
   bookingMessage.textContent = `Tu folio: ${response.folio}. Guárdalo para tu cita.`;
   bookingDetails.replaceChildren();
@@ -296,7 +316,7 @@ async function loadCatalog() {
 }
 
 loadCatalog().then(async () => {
-  const folio = sessionStorage.getItem("citas-folio");
+  const folio = readSavedFolio();
   if (folio) {
     try {
       const appointment = await findAppointment(folio);
@@ -305,7 +325,7 @@ loadCatalog().then(async () => {
         refreshBooking(folio);
       }
     } catch {
-      sessionStorage.removeItem("citas-folio");
+      clearSavedFolio();
     }
   }
 });
