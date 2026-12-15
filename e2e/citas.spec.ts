@@ -144,11 +144,15 @@ async function showAgendaDate(settings: FrameLocator, date: string) {
   await expect(dateLabel).toHaveAttribute("data-date", todayInMexicoCity());
   let current = await dateLabel.getAttribute("data-date");
   while (current && current < date) {
+    const previous = current;
     await settings.getByRole("button", { name: "Día siguiente" }).click();
+    await expect(dateLabel).not.toHaveAttribute("data-date", previous);
     current = await dateLabel.getAttribute("data-date");
   }
   while (current && current > date) {
+    const previous = current;
     await settings.getByRole("button", { name: "Día anterior" }).click();
+    await expect(dateLabel).not.toHaveAttribute("data-date", previous);
     current = await dateLabel.getAttribute("data-date");
   }
   await expect(dateLabel).toHaveAttribute("data-date", date);
@@ -413,7 +417,8 @@ test("el equipo cobra el resto por folio y la agenda muestra Pagada", async ({ b
 
   const customer = await context.newPage();
   const customerFrame = await openCustomerScreen(customer, "citas");
-  const booking = await bookAndPayDeposit(customer, customerFrame, tomorrowInMexicoCity());
+  const tomorrow = tomorrowInMexicoCity();
+  const booking = await bookAndPayDeposit(customer, customerFrame, tomorrow);
 
   const teamPage = await context.newPage();
   await teamPage.setViewportSize({ width: 390, height: 844 });
@@ -443,7 +448,13 @@ test("el equipo cobra el resto por folio y la agenda muestra Pagada", async ({ b
     paidTeam.locator("#appointment-card").getByRole("heading", { name: "Listo, quedó pagada" }),
   ).toBeVisible();
 
-  await showAgendaDate(settings, tomorrowInMexicoCity());
+  const secondCustomerContext = await browser.newContext();
+  const secondCustomer = await secondCustomerContext.newPage();
+  const secondCustomerFrame = await openCustomerScreen(secondCustomer, "citas");
+  await bookAndPayDeposit(secondCustomer, secondCustomerFrame, tomorrow);
+  await secondCustomerContext.close();
+
+  await showAgendaDate(settings, tomorrow);
   await settings.getByRole("button", { name: "Actualizar agenda" }).click();
   const paidCard = settings.locator(`[data-folio="${booking.folio}"]`);
   await expect(paidCard.getByText("Pagada")).toBeVisible();
