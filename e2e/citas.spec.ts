@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { expect, type FrameLocator, test } from "@playwright/test";
+import { expect, type FrameLocator, type Page, test } from "@playwright/test";
 import { openCustomerScreen, openMerchantScreen, pay } from "./sale";
 
 const screenshotDir = fileURLToPath(new URL("../scratch/shots/", import.meta.url));
@@ -63,6 +63,17 @@ async function ensureCorte(settings: FrameLocator) {
   await expect(
     settings.locator("#service-list").getByRole("button", { name: "Desactivar Corte" }),
   ).toBeVisible();
+}
+
+async function saveDeposit(page: Page, settings: FrameLocator, value: string) {
+  await settings.getByLabel("Monto del anticipo en pesos o porcentaje").fill(value);
+  const saved = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith("/settings/rules") &&
+      response.request().method() === "PUT",
+  );
+  await settings.getByRole("button", { name: "Guardar reglas" }).click();
+  expect((await saved).status()).toBe(204);
 }
 
 test("el dueño configura un servicio, su anticipo y ve horarios libres", async ({ browser }) => {
@@ -203,6 +214,36 @@ test("el cliente aparta Corte, paga el anticipo y consulta su folio", async ({ b
     fullPage: true,
   });
   await summaryPage.close();
+
+  await saveDeposit(owner, settings, "60");
+  const staleQuoteResponse = customer.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/appointments" && response.request().method() === "POST";
+  });
+  await frame.getByRole("button", { name: /Apartar con \$50/ }).click();
+  const staleQuote = await staleQuoteResponse;
+  expect(staleQuote.status()).toBe(409);
+  expect((await staleQuote.request().postDataJSON()).deposit_cents).toBe(5000);
+  await expect(frame.locator("#problem")).toHaveText(
+    "El anticipo cambió. Revísalo y vuelve a apartar.",
+  );
+  await expect(frame.locator("#summary-deposit")).toHaveText("$60.00");
+  await expect(frame.locator("#deposit-text")).toHaveText(
+    "Anticipo de $60. Se descuenta de tu servicio. Si cancelas al menos 3 horas antes, te lo devuelven. Si no llegas, no se devuelve.",
+  );
+
+  await saveDeposit(owner, settings, "50");
+  const refreshedQuoteResponse = customer.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/appointments" && response.request().method() === "POST";
+  });
+  await frame.getByRole("button", { name: /Apartar con \$60/ }).click();
+  const refreshedQuote = await refreshedQuoteResponse;
+  expect(refreshedQuote.status()).toBe(409);
+  await expect(frame.locator("#problem")).toHaveText(
+    "El anticipo cambió. Revísalo y vuelve a apartar.",
+  );
+  await expect(frame.locator("#summary-deposit")).toHaveText("$50.00");
 
   const appointmentResponse = customer.waitForResponse((response) => {
     const url = new URL(response.url());

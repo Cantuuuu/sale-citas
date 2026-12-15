@@ -44,6 +44,16 @@ type AppointmentSummary struct {
 	DepositText  string    `json:"deposit_text"`
 }
 
+type DepositChangedError struct {
+	PriceCents   int64
+	DepositCents int64
+	DepositText  string
+}
+
+func (e *DepositChangedError) Error() string {
+	return "El anticipo cambió. Revísalo y vuelve a apartar."
+}
+
 func readRules(ctx context.Context, queryer citasQueryer, install uuid.UUID) (Rule, error) {
 	var rule Rule
 	err := queryer.QueryRow(ctx, `
@@ -94,7 +104,7 @@ func busyAppointments(ctx context.Context, queryer citasQueryer, install uuid.UU
 	return busy, nil
 }
 
-func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, serviceID uuid.UUID, startsAt time.Time) (AppointmentProposal, error) {
+func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, serviceID uuid.UUID, startsAt time.Time, expectedDeposit int64) (AppointmentProposal, error) {
 	if install == uuid.Nil || serviceID == uuid.Nil || startsAt.IsZero() {
 		return AppointmentProposal{}, ErrInvalidAppointment
 	}
@@ -153,6 +163,12 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 				return ErrSlotTaken
 			}
 			deposit := DepositCents(service.PriceCents, rule)
+			if deposit != expectedDeposit {
+				return &DepositChangedError{
+					PriceCents: service.PriceCents, DepositCents: deposit,
+					DepositText: DepositText(deposit, rule.RefundHours),
+				}
+			}
 			depositCents = deposit
 			depositText := DepositText(deposit, rule.RefundHours)
 			if _, err := tx.Exec(ctx, `

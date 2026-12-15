@@ -170,16 +170,29 @@ func (s *Service) publicSlots(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		InstallID uuid.UUID `json:"install_id"`
-		ServiceID uuid.UUID `json:"service_id"`
-		StartsAt  time.Time `json:"starts_at"`
+		InstallID    uuid.UUID `json:"install_id"`
+		ServiceID    uuid.UUID `json:"service_id"`
+		StartsAt     time.Time `json:"starts_at"`
+		DepositCents *int64    `json:"deposit_cents"`
 	}
 	if !sale.ReadJSON(w, r, &in) {
 		return
 	}
-	proposal, err := s.ProposeAppointment(r.Context(), sale.Pass(r), in.InstallID, in.ServiceID, in.StartsAt)
+	if in.DepositCents == nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el anticipo y vuelve a intentarlo.")
+		return
+	}
+	proposal, err := s.ProposeAppointment(r.Context(), sale.Pass(r), in.InstallID, in.ServiceID, in.StartsAt, *in.DepositCents)
 	if errors.Is(err, ErrSlotTaken) {
 		sale.ReplyError(w, http.StatusConflict, "Esa hora se acaba de ocupar. Elige otra.")
+		return
+	}
+	var depositChanged *DepositChangedError
+	if errors.As(err, &depositChanged) {
+		sale.Reply(w, http.StatusConflict, map[string]any{
+			"error": depositChanged.Error(), "price_cents": depositChanged.PriceCents,
+			"deposit_cents": depositChanged.DepositCents, "deposit_text": depositChanged.DepositText,
+		})
 		return
 	}
 	if errors.Is(err, ErrInvalidAppointment) {

@@ -201,12 +201,31 @@ serviceSelect.addEventListener("change", () => {
 
 document.querySelector("#book").addEventListener("click", () => {
   attempt(async () => {
-    const response = await call("POST", "appointments", {
-      install_id: installID,
-      service_id: selectedService.id,
-      starts_at: selectedSlot,
-    });
-    showBookingResult(response);
+    try {
+      const response = await call("POST", "appointments", {
+        install_id: installID,
+        service_id: selectedService.id,
+        starts_at: selectedSlot,
+        deposit_cents: selectedService.deposit_cents,
+      });
+      showBookingResult(response);
+    } catch (error) {
+      if (
+        error.status !== 409 ||
+        error.message !== "El anticipo cambió. Revísalo y vuelve a apartar."
+      ) {
+        throw error;
+      }
+      const query = new URLSearchParams({ install_id: installID });
+      catalog = await call("GET", `catalog?${query}`);
+      selectedService = catalog.services.find((service) => service.id === selectedService.id);
+      if (!selectedService) throw error;
+      showSummary();
+      const problem = document.querySelector("#problem");
+      problem.textContent = error.message;
+      problem.hidden = false;
+      problem.scrollIntoView({ block: "nearest" });
+    }
   });
 });
 
