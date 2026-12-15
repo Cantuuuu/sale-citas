@@ -3,7 +3,9 @@ package citas_test
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"modulo/internal/citas"
 	"modulo/kit/sale"
 	"modulo/kit/saletest"
 )
@@ -337,7 +340,7 @@ func TestAppointmentBookingUsesInstallLock(t *testing.T) {
 	}
 }
 
-func TestAppointmentProposalFailureRemovesHoldAndCharge(t *testing.T) {
+func TestAppointmentProposalFailureLeavesNoHold(t *testing.T) {
 	fixture := newAppointmentFixture(t, 1)
 	fixture.app.core.Reject("Vuelve a abrir SALE.")
 	body, err := json.Marshal(map[string]any{
@@ -360,6 +363,97 @@ func TestAppointmentProposalFailureRemovesHoldAndCharge(t *testing.T) {
 	}
 	if appointments != 0 || charges != 0 {
 		t.Fatalf("proposal failure left %d appointments and %d charges", appointments, charges)
+	}
+}
+
+func TestAppointmentRechecksAvailabilityAfterProposal(t *testing.T) {
+	fixture := newAppointmentFixture(t, 1)
+	proposalReceived := make(chan struct{}, 1)
+	releaseProposal := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseProposal) }) }
+	saleServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proposalReceived <- struct{}{}
+		<-releaseProposal
+		sale.Reply(w, http.StatusCreated, map[string]string{"proposal_id": uuid.NewString()})
+	}))
+	t.Cleanup(func() {
+		release()
+		saleServer.Close()
+	})
+	client, err := sale.NewClient(saleServer.URL, "citas", saletest.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := citas.New(fixture.app.db, client, sale.Origins{
+		Customer: "https://sale.example",
+		Team:     "https://cobros.example",
+		Merchant: "https://negocio.example",
+	}, slog.New(slog.DiscardHandler))
+	routes := http.NewServeMux()
+	service.Routes(routes)
+	fixture.app.routes = routes
+
+	body, err := json.Marshal(map[string]any{
+		"install_id": fixture.install, "service_id": fixture.serviceID,
+		"starts_at": fixture.startsAt, "deposit_cents": 5000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseCh := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		responseCh <- fixture.app.request("POST", "/appointments", string(body))
+	}()
+	select {
+	case <-proposalReceived:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SALE proposal did not arrive")
+	}
+
+	var appointments, charges int
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT count(*) FROM appointments WHERE install_id = $1`, fixture.install).Scan(&appointments); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT count(*) FROM charges WHERE install_id = $1`, fixture.install).Scan(&charges); err != nil {
+		t.Fatal(err)
+	}
+	if appointments != 0 || charges != 0 {
+		t.Fatalf("a hold existed while SALE was deciding: %d appointments, %d charges", appointments, charges)
+	}
+
+	_, err = fixture.app.db.Exec(t.Context(), `
+		INSERT INTO appointments (
+			id, install_id, folio, service_id, service_name, minutes, price_cents, deposit_cents,
+			refund_hours, deposit_text, starts_at, status, hold_until
+		) VALUES ($1, $2, 'C-234567', $3, 'Corte', 30, 20000, 5000, 3, 'Anticipo de $50.', $4, 'held', $5)`,
+		uuid.New(), fixture.install, fixture.serviceID, fixture.startsAt, time.Now().Add(10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	var response *httptest.ResponseRecorder
+	select {
+	case response = <-responseCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("booking did not finish after SALE responded")
+	}
+	var reply struct {
+		Error string `json:"error"`
+	}
+	if response.Code != http.StatusConflict || json.Unmarshal(response.Body.Bytes(), &reply) != nil ||
+		reply.Error != "Esa hora se acaba de ocupar. Elige otra." {
+		t.Fatalf("slot taken during proposal = %d %s", response.Code, response.Body)
+	}
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT count(*) FROM appointments WHERE install_id = $1`, fixture.install).Scan(&appointments); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.app.db.QueryRow(t.Context(), `SELECT count(*) FROM charges WHERE install_id = $1`, fixture.install).Scan(&charges); err != nil {
+		t.Fatal(err)
+	}
+	if appointments != 1 || charges != 0 {
+		t.Fatalf("failed recheck left %d appointments and %d charges", appointments, charges)
 	}
 }
 
