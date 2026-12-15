@@ -46,6 +46,7 @@ type AppointmentSummary struct {
 type DepositChangedError struct {
 	PriceCents   int64
 	DepositCents int64
+	RefundHours  int
 	DepositText  string
 }
 
@@ -142,7 +143,21 @@ func appointmentNow(ctx context.Context, queryer citasQueryer) (time.Time, error
 	return now, nil
 }
 
-func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, serviceID uuid.UUID, startsAt time.Time, expectedDeposit int64) (AppointmentProposal, error) {
+func changedDepositQuote(service ServiceItem, rule Rule) *DepositChangedError {
+	deposit := DepositCents(service.PriceCents, rule)
+	return &DepositChangedError{
+		PriceCents: service.PriceCents, DepositCents: deposit, RefundHours: rule.RefundHours,
+		DepositText: DepositText(deposit, rule.RefundHours),
+	}
+}
+
+func quoteMatches(service ServiceItem, rule Rule, price, deposit int64, refundHours int) bool {
+	return service.PriceCents == price &&
+		DepositCents(service.PriceCents, rule) == deposit &&
+		rule.RefundHours == refundHours
+}
+
+func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, serviceID uuid.UUID, startsAt time.Time, expectedPrice, expectedDeposit int64, expectedRefundHours int) (AppointmentProposal, error) {
 	if install == uuid.Nil || serviceID == uuid.Nil || startsAt.IsZero() {
 		return AppointmentProposal{}, ErrInvalidAppointment
 	}
@@ -164,6 +179,10 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 	if err != nil {
 		return AppointmentProposal{}, err
 	}
+	deposit := DepositCents(service.PriceCents, rule)
+	if !quoteMatches(service, rule, expectedPrice, expectedDeposit, expectedRefundHours) {
+		return AppointmentProposal{}, changedDepositQuote(service, rule)
+	}
 	now, err := appointmentNow(ctx, s.db)
 	if err != nil {
 		return AppointmentProposal{}, err
@@ -174,13 +193,6 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 	}
 	if !available {
 		return AppointmentProposal{}, ErrSlotTaken
-	}
-	deposit := DepositCents(service.PriceCents, rule)
-	if deposit != expectedDeposit {
-		return AppointmentProposal{}, &DepositChangedError{
-			PriceCents: service.PriceCents, DepositCents: deposit,
-			DepositText: DepositText(deposit, rule.RefundHours),
-		}
 	}
 	localStart := startsAt.In(loc)
 	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
@@ -209,6 +221,9 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 		if err != nil {
 			return err
 		}
+		if !quoteMatches(bookable, currentRule, expectedPrice, expectedDeposit, expectedRefundHours) {
+			return changedDepositQuote(bookable, currentRule)
+		}
 		now, err := appointmentNow(ctx, tx)
 		if err != nil {
 			return err
@@ -217,7 +232,7 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 		if err != nil {
 			return err
 		}
-		if !available || DepositCents(bookable.PriceCents, currentRule) != deposit {
+		if !available {
 			return ErrSlotTaken
 		}
 		depositText := DepositText(deposit, currentRule.RefundHours)

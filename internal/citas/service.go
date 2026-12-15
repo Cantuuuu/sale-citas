@@ -56,6 +56,7 @@ type CatalogService struct {
 	Minutes      int       `json:"minutes"`
 	PriceCents   int64     `json:"price_cents"`
 	DepositCents int64     `json:"deposit_cents"`
+	RefundHours  int       `json:"refund_hours"`
 	DepositText  string    `json:"deposit_text"`
 }
 
@@ -269,7 +270,7 @@ func (s *Service) PublicCatalog(ctx context.Context, install uuid.UUID) (Catalog
 		deposit := DepositCents(service.PriceCents, rule)
 		catalog.Services = append(catalog.Services, CatalogService{
 			ID: service.ID, Name: service.Name, Minutes: service.Minutes,
-			PriceCents: service.PriceCents, DepositCents: deposit,
+			PriceCents: service.PriceCents, DepositCents: deposit, RefundHours: rule.RefundHours,
 			DepositText: DepositText(deposit, rule.RefundHours),
 		})
 	}

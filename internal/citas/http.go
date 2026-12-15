@@ -173,16 +173,21 @@ func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
 		InstallID    uuid.UUID `json:"install_id"`
 		ServiceID    uuid.UUID `json:"service_id"`
 		StartsAt     time.Time `json:"starts_at"`
+		PriceCents   *int64    `json:"price_cents"`
 		DepositCents *int64    `json:"deposit_cents"`
+		RefundHours  *int      `json:"refund_hours"`
 	}
 	if !sale.ReadJSON(w, r, &in) {
 		return
 	}
-	if in.DepositCents == nil {
-		sale.ReplyError(w, http.StatusBadRequest, "Revisa el anticipo y vuelve a intentarlo.")
+	if in.PriceCents == nil || in.DepositCents == nil || in.RefundHours == nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la cotización de tu cita y vuelve a intentarlo.")
 		return
 	}
-	proposal, err := s.ProposeAppointment(r.Context(), sale.Pass(r), in.InstallID, in.ServiceID, in.StartsAt, *in.DepositCents)
+	proposal, err := s.ProposeAppointment(
+		r.Context(), sale.Pass(r), in.InstallID, in.ServiceID, in.StartsAt,
+		*in.PriceCents, *in.DepositCents, *in.RefundHours,
+	)
 	if errors.Is(err, ErrSlotTaken) {
 		sale.ReplyError(w, http.StatusConflict, "Esa hora se acaba de ocupar. Elige otra.")
 		return
@@ -191,7 +196,8 @@ func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
 	if errors.As(err, &depositChanged) {
 		sale.Reply(w, http.StatusConflict, map[string]any{
 			"error": depositChanged.Error(), "price_cents": depositChanged.PriceCents,
-			"deposit_cents": depositChanged.DepositCents, "deposit_text": depositChanged.DepositText,
+			"deposit_cents": depositChanged.DepositCents, "refund_hours": depositChanged.RefundHours,
+			"deposit_text": depositChanged.DepositText,
 		})
 		return
 	}

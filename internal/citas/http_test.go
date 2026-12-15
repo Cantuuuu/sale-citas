@@ -244,11 +244,13 @@ func TestCatalogPreviewAndSlots(t *testing.T) {
 			ID           uuid.UUID `json:"id"`
 			DepositCents int64     `json:"deposit_cents"`
 			DepositText  string    `json:"deposit_text"`
+			RefundHours  int       `json:"refund_hours"`
 		} `json:"services"`
 		OpenDays []string `json:"open_days"`
 	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &catalog) != nil ||
 		len(catalog.Services) != 1 || catalog.Services[0].DepositCents != 5000 ||
+		catalog.Services[0].RefundHours != 3 ||
 		!strings.Contains(catalog.Services[0].DepositText, "Si cancelas al menos 3 horas antes") || len(catalog.OpenDays) == 0 {
 		t.Fatalf("catalog = %d %s", w.Code, w.Body)
 	}

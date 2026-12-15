@@ -226,7 +226,9 @@ document.querySelector("#book").addEventListener("click", () => {
         install_id: installID,
         service_id: selectedService.id,
         starts_at: selectedSlot,
+        price_cents: selectedService.price_cents,
         deposit_cents: selectedService.deposit_cents,
+        refund_hours: selectedService.refund_hours,
       });
       showBookingResult(response);
     } catch (error) {

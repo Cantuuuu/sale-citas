@@ -112,6 +112,7 @@ test("el dueño configura un servicio, su anticipo y ve horarios libres", async 
       minutes: number;
       price_cents: number;
       deposit_cents: number;
+      refund_hours: number;
     }>;
   } = await catalogResponse.json();
   const corte = catalog.services.find((service) => service.name === "Corte");
@@ -122,6 +123,7 @@ test("el dueño configura un servicio, su anticipo y ve horarios libres", async 
     minutes: 30,
     price_cents: 20000,
     deposit_cents: 5000,
+    refund_hours: 3,
   });
 
   const slotsURL = new URL("/slots", frameURL.origin);
@@ -231,7 +233,11 @@ test("el cliente aparta Corte, paga el anticipo y consulta su folio", async ({ b
   await frame.getByRole("button", { name: /Apartar con \$50/ }).click();
   const staleQuote = await staleQuoteResponse;
   expect(staleQuote.status()).toBe(409);
-  expect((await staleQuote.request().postDataJSON()).deposit_cents).toBe(5000);
+  expect(await staleQuote.request().postDataJSON()).toMatchObject({
+    price_cents: 20000,
+    deposit_cents: 5000,
+    refund_hours: 3,
+  });
   await expect(frame.locator("#problem")).toHaveText(
     "El anticipo cambió. Revísalo y vuelve a apartar.",
   );
