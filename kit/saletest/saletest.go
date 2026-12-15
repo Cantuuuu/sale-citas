@@ -67,6 +67,8 @@ type Core struct {
 	mu        sync.Mutex
 	proposals []sale.Proposal
 	merchant  *sale.Merchant
+	team      *sale.Team
+	customer  *sale.Customer
 	rejection string
 }
 
@@ -85,7 +87,7 @@ func NewCore(t *testing.T) *Core {
 		core.mu.Lock()
 		defer core.mu.Unlock()
 		if strings.HasSuffix(r.URL.Path, "/sessions") {
-			core.answerSession(w)
+			core.answerSession(w, body)
 			return
 		}
 		core.answerProposal(w, body)
@@ -94,12 +96,27 @@ func NewCore(t *testing.T) *Core {
 	return core
 }
 
-func (c *Core) answerSession(w http.ResponseWriter) {
-	if c.merchant == nil {
+func (c *Core) answerSession(w http.ResponseWriter, body []byte) {
+	var in struct {
+		Screen sale.Screen `json:"screen"`
+	}
+	_ = json.Unmarshal(body, &in)
+	switch in.Screen {
+	case sale.TeamScreen:
+		replySession(w, c.team)
+	case sale.CustomerScreen:
+		replySession(w, c.customer)
+	default:
+		replySession(w, c.merchant)
+	}
+}
+
+func replySession[T any](w http.ResponseWriter, session *T) {
+	if session == nil {
 		reject(w, http.StatusConflict, "Pasó mucho tiempo. Abre esta pantalla otra vez.")
 		return
 	}
-	sale.Reply(w, http.StatusOK, c.merchant)
+	sale.Reply(w, http.StatusOK, session)
 }
 
 func (c *Core) answerProposal(w http.ResponseWriter, body []byte) {
@@ -134,11 +151,25 @@ func (c *Core) Proposals() []sale.Proposal {
 	return append([]sale.Proposal(nil), c.proposals...)
 }
 
-// SignIn hace que cualquier pase sea de ese comercio; nil, que ninguno valga.
+// SignIn hace que cualquier pase de la pantalla merchant sea de ese comercio; nil, que ninguno valga.
 func (c *Core) SignIn(merchant *sale.Merchant) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.merchant = merchant
+}
+
+// SignInTeam hace lo mismo con los pases de la pantalla team.
+func (c *Core) SignInTeam(team *sale.Team) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.team = team
+}
+
+// OpenAsCustomer hace lo mismo con los pases de la pantalla customer.
+func (c *Core) OpenAsCustomer(customer *sale.Customer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.customer = customer
 }
 
 // Reject hace que rechace las propuestas con ese mensaje.

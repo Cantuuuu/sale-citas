@@ -25,7 +25,7 @@ Un solo repositorio. Citas reemplazó Propina: `internal/citas/` configura servi
 | Pruebas | `make test` |
 | Contrato con SALE | `make conforme`, con `make dev` corriendo |
 | Flujo completo | `make e2e` |
-| Capturas | Desde `e2e/`: `CAPTURAS=1 pnpm exec playwright test citas.capturas.spec.ts` |
+| Capturas | `make capturas`, con `make dev` corriendo; reemplaza los datos locales del módulo |
 | Dependencias | `make audit` |
 
 ## 4. Git

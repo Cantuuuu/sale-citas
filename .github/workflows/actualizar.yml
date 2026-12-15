@@ -24,5 +24,6 @@ jobs:
           git diff --cached --quiet && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update SALE kit"
+          # Lo que la plantilla pide copiar a tus archivos, en el mensaje del commit.
+          git commit -m "chore: update SALE kit" -m "$(git diff --cached -U0 kit/CAMBIOS.md | sed -n 's/^+\([^+]\)/\1/p')"
           git push

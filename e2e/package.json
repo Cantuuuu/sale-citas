@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.28.1",
   "scripts": {
-    "check": "biome check .. && tsc --noEmit",
+    "check": "biome check .. && tsc --noEmit -p tsconfig.check.json",
     "format": "biome check --write ..",
     "test": "playwright install chromium && playwright test"
   },
