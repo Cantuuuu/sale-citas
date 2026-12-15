@@ -104,7 +104,7 @@ func readConflictedAppointments(ctx context.Context, queryer citasQueryer, insta
 		SELECT id, folio, service_name, starts_at, status, price_cents, deposit_cents,
 		       refund_hours, conflict
 		FROM appointments
-		WHERE install_id = $1 AND status = 'booked' AND conflict AND starts_at > $2
+		WHERE install_id = $1 AND status IN ('booked', 'paid') AND conflict AND starts_at > $2
 		ORDER BY starts_at, folio`,
 		install, now)
 	if err != nil {

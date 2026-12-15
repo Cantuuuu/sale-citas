@@ -124,6 +124,29 @@ func TestAgendaFiltersExpiredHoldsAndListsFutureConflicts(t *testing.T) {
 	}
 }
 
+func TestPaidConflictedAppointmentRemainsInRearrangeList(t *testing.T) {
+	fixture := newAppointmentFixture(t, 1)
+	proposal := fixture.bookAndPay(t, fixture.startsAt)
+	id := agendaAppointmentID(t, fixture, proposal)
+	if _, err := fixture.app.db.Exec(t.Context(), `
+		UPDATE appointments SET conflict = true WHERE install_id = $1 AND id = $2`,
+		fixture.install, id); err != nil {
+		t.Fatal(err)
+	}
+	if response := fixture.requestRest(t, "/team/appointments", proposal.Folio); response.Code != http.StatusCreated {
+		t.Fatalf("propose rest = %d %s", response.Code, response.Body)
+	}
+	if status := sendAppointmentPayment(t, fixture.app, uuid.NewString(), fixture.install, uuid.New(), fixture.restChargeID(t, proposal.Folio)); status != http.StatusNoContent {
+		t.Fatalf("rest payment.paid = %d", status)
+	}
+
+	status, agenda := getAgenda(t, fixture, appointmentAgendaDate(t, fixture.startsAt))
+	if status != http.StatusOK || len(agenda.ToRearrange) != 1 ||
+		agenda.ToRearrange[0].ID != id || agenda.ToRearrange[0].StatusLabel != "Pagada" {
+		t.Fatalf("paid conflicted appointment = %d %+v", status, agenda.ToRearrange)
+	}
+}
+
 func TestCancelAppointmentPathsFreeTheSlotAndRefundOnlyPending(t *testing.T) {
 	for _, test := range []struct {
 		name   string
