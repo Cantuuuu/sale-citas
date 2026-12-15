@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SALE merchant session",
+  "type": "object",
+  "required": ["install_id", "test_amount_cents"],
+  "properties": {
+    "install_id": { "type": "string", "format": "uuid", "description": "La única instalación que puede cambiar quien trae este pase." },
+    "test_amount_cents": { "type": "integer", "description": "Lo que se cobra por cada pedido con una cuenta de prueba. Cero: se cobra el total." }
+  }
+}
