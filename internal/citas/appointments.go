@@ -229,11 +229,19 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 		Concept:      appointmentConcept(folio, startsAt.In(loc)),
 		Metadata:     map[string]string{"charge_id": chargeID.String()},
 	})
-	if err != nil {
+	if refused(err) {
 		s.discardHold(ctx, install, appointmentID, chargeID)
+	}
+	if err != nil {
 		return AppointmentProposal{}, err
 	}
 	return AppointmentProposal{Folio: folio, ProposalID: proposalID}, nil
+}
+
+// refused tells a proposal SALE turned down from one it may have registered before the answer was lost.
+func refused(err error) bool {
+	var rejected *sale.RejectedError
+	return errors.As(err, &rejected)
 }
 
 // discardHold frees a slot whose proposal SALE refused. If this fails the hold still expires on its own.
@@ -344,8 +352,10 @@ func (s *Service) ProposeRest(ctx context.Context, pass string, install uuid.UUI
 		Concept:      restConcept(appointment.Folio, appointment.ServiceName),
 		Metadata:     map[string]string{"charge_id": chargeID.String()},
 	})
-	if err != nil {
+	if refused(err) {
 		s.discardCharge(ctx, install, chargeID)
+	}
+	if err != nil {
 		return "", err
 	}
 	return proposalID, nil
