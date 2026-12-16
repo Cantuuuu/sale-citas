@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"modulo/kit/sale"
 )
@@ -416,83 +415,115 @@ func appointmentStatusLabel(status string, holdActive bool) string {
 	}
 }
 
+// EventClosedOutside is sent when the business closes a charge as paid outside SALE, for example in cash.
+// SALE does not verify it, so it is not a payment.
+const EventClosedOutside = "payment.closed_outside"
+
+// EventHandlers is what this module does with each SALE event.
+func (s *Service) EventHandlers() sale.Handlers {
+	return sale.Handlers{sale.PaymentPaid: s.PaymentPaid, EventClosedOutside: s.PaymentClosedOutside}
+}
+
+// PaymentPaid records the SALE payment on its charge and moves the appointment forward.
 func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) error {
-	chargeID, err := uuid.Parse(paid.Metadata["charge_id"])
+	return s.settleCharge(ctx, tx, paid, func(chargeID uuid.UUID) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE charges SET payment_id = $3, paid_at = $4
+			WHERE id = $1 AND install_id = $2 AND paid_at IS NULL`,
+			chargeID, paid.InstallID, paid.PaymentID, paid.PaidAt); err != nil {
+			return fmt.Errorf("mark appointment charge paid: %w", err)
+		}
+		return nil
+	})
+}
+
+// PaymentClosedOutside settles the charge as paid outside SALE: the appointment moves forward as with a
+// payment, but the charge keeps no payment and the weekly summary shows it apart from SALE amounts.
+func (s *Service) PaymentClosedOutside(ctx context.Context, tx pgx.Tx, closed sale.Payment) error {
+	return s.settleCharge(ctx, tx, closed, func(chargeID uuid.UUID) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE charges SET source = 'outside', paid_at = $3
+			WHERE id = $1 AND install_id = $2 AND paid_at IS NULL`,
+			chargeID, closed.InstallID, closed.PaidAt); err != nil {
+			return fmt.Errorf("mark appointment charge closed outside SALE: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Service) settleCharge(ctx context.Context, tx pgx.Tx, event sale.Payment, mark func(chargeID uuid.UUID) error) error {
+	chargeID, err := uuid.Parse(event.Metadata["charge_id"])
 	if err != nil {
-		s.log.Warn("payment references an invalid charge", "install_id", paid.InstallID)
+		s.log.Warn("payment references an invalid charge", "install_id", event.InstallID)
 		return nil
 	}
-	if err := lockInstall(ctx, tx, paid.InstallID); err != nil {
+	if err := lockInstall(ctx, tx, event.InstallID); err != nil {
 		return fmt.Errorf("lock paid appointment: %w", err)
 	}
 	var appointmentID uuid.UUID
 	var kind string
-	var paymentID pgtype.UUID
+	var settledAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT appointment_id, kind, payment_id
+		SELECT appointment_id, kind, paid_at
 		FROM charges WHERE id = $1 AND install_id = $2
-		FOR UPDATE`, chargeID, paid.InstallID).Scan(&appointmentID, &kind, &paymentID)
+		FOR UPDATE`, chargeID, event.InstallID).Scan(&appointmentID, &kind, &settledAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.reportUnknownCharge(paid, chargeID)
+		s.reportUnknownCharge(event, chargeID)
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read paid appointment charge: %w", err)
 	}
-	if paymentID.Valid {
+	if settledAt != nil {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE charges SET payment_id = $3, paid_at = $4
-		WHERE id = $1 AND install_id = $2 AND payment_id IS NULL`,
-		chargeID, paid.InstallID, paid.PaymentID, paid.PaidAt); err != nil {
-		return fmt.Errorf("mark appointment charge paid: %w", err)
+	if err := mark(chargeID); err != nil {
+		return err
 	}
 	if kind == "rest" {
-		var appointmentStatus string
-		if err := tx.QueryRow(ctx, `
-			SELECT status FROM appointments
-			WHERE install_id = $1 AND id = $2 FOR UPDATE`,
-			paid.InstallID, appointmentID).Scan(&appointmentStatus); err != nil {
-			return fmt.Errorf("read appointment for rest payment: %w", err)
-		}
-		if appointmentStatus == "booked" {
-			if _, err := tx.Exec(ctx, `
-				UPDATE appointments SET status = 'paid'
-				WHERE install_id = $1 AND id = $2 AND status = 'booked'`,
-				paid.InstallID, appointmentID); err != nil {
-				return fmt.Errorf("mark appointment rest paid: %w", err)
-			}
-		} else if _, err := tx.Exec(ctx, `
-			UPDATE charges SET extra = true WHERE id = $1 AND install_id = $2`,
-			chargeID, paid.InstallID); err != nil {
-			return fmt.Errorf("mark late rest charge extra: %w", err)
-		}
-		return nil
+		return s.settleRest(ctx, tx, event.InstallID, appointmentID, chargeID)
 	}
 	if kind != "deposit" {
 		return nil
 	}
+	return s.settleDeposit(ctx, tx, event.InstallID, appointmentID, chargeID)
+}
 
+func (s *Service) settleRest(ctx context.Context, tx pgx.Tx, install, appointmentID, chargeID uuid.UUID) error {
+	var appointmentStatus string
+	if err := tx.QueryRow(ctx, `
+		SELECT status FROM appointments
+		WHERE install_id = $1 AND id = $2 FOR UPDATE`,
+		install, appointmentID).Scan(&appointmentStatus); err != nil {
+		return fmt.Errorf("read appointment for rest payment: %w", err)
+	}
+	if appointmentStatus == "booked" {
+		if _, err := tx.Exec(ctx, `
+			UPDATE appointments SET status = 'paid'
+			WHERE install_id = $1 AND id = $2 AND status = 'booked'`,
+			install, appointmentID); err != nil {
+			return fmt.Errorf("mark appointment rest paid: %w", err)
+		}
+		return nil
+	}
+	return markExtra(ctx, tx, install, chargeID, "late rest charge")
+}
+
+func (s *Service) settleDeposit(ctx context.Context, tx pgx.Tx, install, appointmentID, chargeID uuid.UUID) error {
 	var appointmentStatus string
 	var startsAt time.Time
 	var minutes int
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT status, starts_at, minutes FROM appointments
 		WHERE install_id = $1 AND id = $2 FOR UPDATE`,
-		paid.InstallID, appointmentID).Scan(&appointmentStatus, &startsAt, &minutes)
+		install, appointmentID).Scan(&appointmentStatus, &startsAt, &minutes)
 	if err != nil {
 		return fmt.Errorf("read paid appointment: %w", err)
 	}
 	if appointmentStatus != "held" {
-		if _, err := tx.Exec(ctx, `
-			UPDATE charges SET extra = true WHERE id = $1 AND install_id = $2`,
-			chargeID, paid.InstallID); err != nil {
-			return fmt.Errorf("mark late deposit extra: %w", err)
-		}
-		return nil
+		return markExtra(ctx, tx, install, chargeID, "late deposit")
 	}
-	rule, err := readRules(ctx, tx, paid.InstallID)
+	rule, err := readRules(ctx, tx, install)
 	if err != nil {
 		return err
 	}
@@ -504,16 +535,23 @@ func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment)
 		  AND status IN ('booked', 'arrived', 'paid')
 		  AND starts_at < $4
 		  AND starts_at + make_interval(mins => minutes) > $3`,
-		paid.InstallID, appointmentID, startsAt, startsAt.Add(time.Duration(minutes)*time.Minute),
+		install, appointmentID, startsAt, startsAt.Add(time.Duration(minutes)*time.Minute),
 	).Scan(&overlapping); err != nil {
 		return fmt.Errorf("count overlapping paid appointments: %w", err)
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE appointments SET status = 'booked', conflict = $3
 		WHERE install_id = $1 AND id = $2 AND status = 'held'`,
-		paid.InstallID, appointmentID, overlapping >= rule.Capacity)
+		install, appointmentID, overlapping >= rule.Capacity)
 	if err != nil {
 		return fmt.Errorf("book paid appointment: %w", err)
+	}
+	return nil
+}
+
+func markExtra(ctx context.Context, tx pgx.Tx, install, chargeID uuid.UUID, what string) error {
+	if _, err := tx.Exec(ctx, `UPDATE charges SET extra = true WHERE id = $1 AND install_id = $2`, chargeID, install); err != nil {
+		return fmt.Errorf("mark %s extra: %w", what, err)
 	}
 	return nil
 }

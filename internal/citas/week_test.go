@@ -11,18 +11,19 @@ import (
 )
 
 type weekSummaryResponse struct {
-	Start              string             `json:"start"`
-	BookedCount        int64              `json:"booked_count"`
-	PaidCount          int64              `json:"paid_count"`
-	NoShowCount        int64              `json:"no_show_count"`
-	NoShowDepositCents int64              `json:"no_show_deposit_cents"`
-	CancelledCount     int64              `json:"cancelled_count"`
-	DepositCents       int64              `json:"deposit_cents"`
-	RestSaleCents      int64              `json:"rest_sale_cents"`
-	RestCashCents      int64              `json:"rest_cash_cents"`
-	RefundPending      []weekRefundItem   `json:"refund_pending"`
-	RefundPendingCents int64              `json:"refund_pending_cents"`
-	Extras             []weekExtraPayment `json:"extras"`
+	Start               string             `json:"start"`
+	BookedCount         int64              `json:"booked_count"`
+	PaidCount           int64              `json:"paid_count"`
+	NoShowCount         int64              `json:"no_show_count"`
+	NoShowDepositCents  int64              `json:"no_show_deposit_cents"`
+	CancelledCount      int64              `json:"cancelled_count"`
+	DepositCents        int64              `json:"deposit_cents"`
+	DepositOutsideCents int64              `json:"deposit_outside_cents"`
+	RestSaleCents       int64              `json:"rest_sale_cents"`
+	RestCashCents       int64              `json:"rest_cash_cents"`
+	RefundPending       []weekRefundItem   `json:"refund_pending"`
+	RefundPendingCents  int64              `json:"refund_pending_cents"`
+	Extras              []weekExtraPayment `json:"extras"`
 }
 
 type weekRefundItem struct {

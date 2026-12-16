@@ -38,9 +38,7 @@ func newTestApp(t *testing.T) *testApp {
 	service := citas.New(db, core.Client(t, "citas"), origins, slog.New(slog.DiscardHandler))
 	routes := http.NewServeMux()
 	service.Routes(routes)
-	events, err := sale.Receiver(db, slog.New(slog.DiscardHandler), "citas", saletest.Secret, sale.Handlers{
-		sale.PaymentPaid: service.PaymentPaid,
-	})
+	events, err := sale.Receiver(db, slog.New(slog.DiscardHandler), "citas", saletest.Secret, service.EventHandlers())
 	if err != nil {
 		t.Fatal(err)
 	}

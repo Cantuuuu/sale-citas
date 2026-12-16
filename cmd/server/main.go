@@ -59,9 +59,7 @@ func run(log *slog.Logger, args []string) error {
 		return err
 	}
 	module := citas.New(db, client, origins, log)
-	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{
-		sale.PaymentPaid: module.PaymentPaid,
-	})
+	events, err := sale.Receiver(db, log, manifest.ID, secret, module.EventHandlers())
 	if err != nil {
 		return err
 	}
