@@ -182,9 +182,11 @@ test("capturas del módulo", async ({ browser, page }) => {
   const cashOwner = await browser.newPage();
   const cashScreen = await openMerchantScreen(cashOwner, "citas");
   const agendaDate = cashScreen.locator("#agenda-date");
+  await expect(agendaDate).not.toHaveAttribute("data-date", "");
   let currentDate = await agendaDate.getAttribute("data-date");
   while (currentDate && currentDate < cashBooking.date) {
     await cashScreen.getByRole("button", { name: "Día siguiente" }).click();
+    await expect(agendaDate).not.toHaveAttribute("data-date", currentDate);
     currentDate = await agendaDate.getAttribute("data-date");
   }
   const cashCard = cashScreen.locator(`[data-folio="${cashBooking.folio}"]`);
