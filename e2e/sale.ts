@@ -1,6 +1,6 @@
 // The helpers ship with the kit, together with the SALE version they are tested against.
 // Only what is specific to this module lives here.
-import { expect, type FrameLocator, type Page } from "@playwright/test";
+import { devices, expect, type FrameLocator, type Page } from "@playwright/test";
 
 import { openCustomerScreen } from "../kit/e2e/sale";
 
@@ -54,7 +54,14 @@ export async function callFromScreen<T>(
 
 /** Opens a fresh customer screen, like a second phone, to read what the module tells customers. */
 export async function openCustomerReader(page: Page) {
-  const reader = await page.context().newPage();
+  // Its own browser context: SALE remembers who opened a screen, and a reader is a different phone.
+  const browser = page.context().browser();
+  if (!browser) throw new Error("No browser to open a second phone.");
+  const readerContext = await browser.newContext({
+    ...devices["Pixel 7"],
+    baseURL: "http://localhost:8781",
+  });
+  const reader = await readerContext.newPage();
   const frame = await openCustomerScreen(reader, "citas");
   await expect(frame.locator("#loading")).toBeHidden();
   return {
@@ -68,6 +75,6 @@ export async function openCustomerReader(page: Page) {
       ),
     catalog: () =>
       callFromScreen<{ services: Array<{ id: string; name: string }> }>(frame, "GET", "catalog"),
-    close: () => reader.close(),
+    close: () => readerContext.close(),
   };
 }

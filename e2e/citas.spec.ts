@@ -65,6 +65,9 @@ async function ensureCorte(settings: FrameLocator) {
 }
 
 async function selectCorte(frame: FrameLocator) {
+  await expect(
+    frame.locator("#service option", { hasText: "Corte · $200.00" }).first(),
+  ).toBeAttached();
   const serviceID = await frame
     .locator("#service option")
     .evaluateAll(
