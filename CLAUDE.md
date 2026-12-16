@@ -43,12 +43,12 @@ Este módulo es **Citas con anticipo**: configura servicios y horarios; aparta c
 
 ## Mapa
 
-| Dónde             | Qué                                                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `kit/contract/`   | El contrato: `capabilities.md`, `screens.md`, `events.md`, `openapi.yaml`, `schemas/`                                   |
-| `kit/sale/`       | `Client` (`ProposeFrom`, `AsCustomer`, `AsTeam`, `AsMerchant`), `Receiver` (eventos), `Render` (pantallas), `OpenDB`, `Migrate`, `Handler` y `Serve` |
-| `kit/sale-dev.env` | La versión de SALE compilado con la que corren `make dev` y las pruebas |
-| `kit/saletest/`   | Base aparte, eventos firmados y un SALE falso para las pruebas                                                          |
-| `internal/citas/` | Servicios, anticipos, disponibilidad, reservas, folios, agenda, resumen semanal, pantallas y pruebas                    |
-| `cmd/server/`     | Variables, rutas y arranque                                                                                             |
-| `kit/e2e/sale.ts` | Abrir cada pantalla, pagar y entrar como comercio en las pruebas de navegador; `e2e/sale.ts` los importa y añade lo propio |
+| Dónde              | Qué                                                                                                                                                  |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kit/contract/`    | El contrato: `capabilities.md`, `screens.md`, `events.md`, `openapi.yaml`, `schemas/`                                                                |
+| `kit/sale/`        | `Client` (`ProposeFrom`, `AsCustomer`, `AsTeam`, `AsMerchant`), `Receiver` (eventos), `Render` (pantallas), `OpenDB`, `Migrate`, `Handler` y `Serve` |
+| `kit/sale-dev.env` | La versión de SALE compilado con la que corren `make dev` y las pruebas                                                                              |
+| `kit/saletest/`    | Base aparte, eventos firmados y un SALE falso para las pruebas                                                                                       |
+| `internal/citas/`  | Servicios, anticipos, disponibilidad, reservas, folios, agenda, resumen semanal, pantallas y pruebas                                                 |
+| `cmd/server/`      | Variables, rutas y arranque                                                                                                                          |
+| `kit/e2e/sale.ts`  | Abrir cada pantalla, pagar y entrar como comercio en las pruebas de navegador; `e2e/sale.ts` los importa y añade lo propio                           |

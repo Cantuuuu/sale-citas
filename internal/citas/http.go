@@ -13,12 +13,13 @@ import (
 
 func (s *Service) Routes(mux *http.ServeMux) {
 	s.registerScreens(mux)
-	mux.HandleFunc("GET /catalog", s.publicCatalog)
-	mux.HandleFunc("GET /slots", s.publicSlots)
-	mux.HandleFunc("POST /appointments", s.proposeAppointment)
-	mux.HandleFunc("GET /appointments/{folio}", s.publicAppointment)
-	mux.HandleFunc("POST /appointments/{folio}/rest", s.proposeCustomerRest)
-	mux.HandleFunc("POST /team/appointments/{folio}/rest", s.proposeTeamRest)
+	mux.HandleFunc("GET /catalog", s.sale.AsCustomer(s.log, s.publicCatalog))
+	mux.HandleFunc("GET /slots", s.sale.AsCustomer(s.log, s.publicSlots))
+	mux.HandleFunc("POST /appointments", s.sale.AsCustomer(s.log, s.proposeAppointment))
+	mux.HandleFunc("GET /appointments/{folio}", s.sale.AsCustomer(s.log, s.customerAppointment))
+	mux.HandleFunc("POST /appointments/{folio}/rest", s.sale.AsCustomer(s.log, s.proposeCustomerRest))
+	mux.HandleFunc("GET /team/appointments/{folio}", s.sale.AsTeam(s.log, s.teamAppointment))
+	mux.HandleFunc("POST /team/appointments/{folio}/rest", s.sale.AsTeam(s.log, s.proposeTeamRest))
 	mux.HandleFunc("GET /settings/services", s.sale.AsMerchant(s.log, s.readServices))
 	mux.HandleFunc("POST /settings/services", s.sale.AsMerchant(s.log, s.addService))
 	mux.HandleFunc("PUT /settings/services/{id}", s.sale.AsMerchant(s.log, s.updateService))
@@ -263,13 +264,8 @@ func (s *Service) appointmentActionError(w http.ResponseWriter, err error) bool 
 	return true
 }
 
-func (s *Service) publicCatalog(w http.ResponseWriter, r *http.Request) {
-	install, err := sale.InstallID(r)
-	if err != nil {
-		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
-		return
-	}
-	catalog, err := s.PublicCatalog(r.Context(), install)
+func (s *Service) publicCatalog(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
+	catalog, err := s.PublicCatalog(r.Context(), customer.InstallID)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -277,18 +273,13 @@ func (s *Service) publicCatalog(w http.ResponseWriter, r *http.Request) {
 	sale.Reply(w, http.StatusOK, catalog)
 }
 
-func (s *Service) publicSlots(w http.ResponseWriter, r *http.Request) {
-	install, err := sale.InstallID(r)
-	if err != nil {
-		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
-		return
-	}
+func (s *Service) publicSlots(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
 	serviceID, err := parseID(r.URL.Query().Get("service_id"))
 	if err != nil {
 		sale.ReplyError(w, http.StatusBadRequest, "Elige un servicio y una fecha.")
 		return
 	}
-	slots, err := s.Slots(r.Context(), install, serviceID, r.URL.Query().Get("date"))
+	slots, err := s.Slots(r.Context(), customer.InstallID, serviceID, r.URL.Query().Get("date"))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -299,9 +290,8 @@ func (s *Service) publicSlots(w http.ResponseWriter, r *http.Request) {
 	sale.Reply(w, http.StatusOK, slots)
 }
 
-func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
+func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
 	var in struct {
-		InstallID    uuid.UUID `json:"install_id"`
 		ServiceID    uuid.UUID `json:"service_id"`
 		StartsAt     time.Time `json:"starts_at"`
 		PriceCents   *int64    `json:"price_cents"`
@@ -316,7 +306,7 @@ func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proposal, err := s.ProposeAppointment(
-		r.Context(), sale.Pass(r), in.InstallID, in.ServiceID, in.StartsAt,
+		r.Context(), sale.Pass(r), customer.InstallID, in.ServiceID, in.StartsAt,
 		*in.PriceCents, *in.DepositCents, *in.RefundHours,
 	)
 	if errors.Is(err, ErrSlotTaken) {
@@ -356,12 +346,15 @@ func (s *Service) proposeAppointment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Service) publicAppointment(w http.ResponseWriter, r *http.Request) {
-	install, err := sale.InstallID(r)
-	if err != nil {
-		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
-		return
-	}
+func (s *Service) customerAppointment(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
+	s.replyAppointment(w, r, customer.InstallID)
+}
+
+func (s *Service) teamAppointment(w http.ResponseWriter, r *http.Request, team sale.Team) {
+	s.replyAppointment(w, r, team.InstallID)
+}
+
+func (s *Service) replyAppointment(w http.ResponseWriter, r *http.Request, install uuid.UUID) {
 	appointment, err := s.Appointment(r.Context(), install, r.PathValue("folio"))
 	if errors.Is(err, ErrNotFound) {
 		sale.ReplyError(w, http.StatusNotFound, "No encontramos ese folio.")
@@ -374,26 +367,16 @@ func (s *Service) publicAppointment(w http.ResponseWriter, r *http.Request) {
 	sale.Reply(w, http.StatusOK, appointment)
 }
 
-func (s *Service) proposeCustomerRest(w http.ResponseWriter, r *http.Request) {
-	s.proposeRest(w, r, "customer")
+func (s *Service) proposeCustomerRest(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
+	s.proposeRest(w, r, customer.InstallID, sale.CustomerScreen)
 }
 
-func (s *Service) proposeTeamRest(w http.ResponseWriter, r *http.Request) {
-	s.proposeRest(w, r, "team")
+func (s *Service) proposeTeamRest(w http.ResponseWriter, r *http.Request, team sale.Team) {
+	s.proposeRest(w, r, team.InstallID, sale.TeamScreen)
 }
 
-func (s *Service) proposeRest(w http.ResponseWriter, r *http.Request, source string) {
-	var in struct {
-		InstallID uuid.UUID `json:"install_id"`
-	}
-	if !sale.ReadJSON(w, r, &in) {
-		return
-	}
-	if in.InstallID == uuid.Nil {
-		sale.ReplyError(w, http.StatusBadRequest, "No encontramos este comercio.")
-		return
-	}
-	proposalID, err := s.ProposeRest(r.Context(), sale.Pass(r), in.InstallID, r.PathValue("folio"), source)
+func (s *Service) proposeRest(w http.ResponseWriter, r *http.Request, install uuid.UUID, screen sale.Screen) {
+	proposalID, err := s.ProposeRest(r.Context(), sale.Pass(r), install, r.PathValue("folio"), screen)
 	switch {
 	case errors.Is(err, ErrNotFound):
 		sale.ReplyError(w, http.StatusNotFound, "No encontramos ese folio.")

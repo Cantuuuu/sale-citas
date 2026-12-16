@@ -1,7 +1,15 @@
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, type FrameLocator, type Page, test } from "@playwright/test";
-import { openCustomerScreen, openMerchantScreen, openTeamScreen, pay, payAsTeam } from "./sale";
+import {
+  callFromScreen,
+  openCustomerReader,
+  openCustomerScreen,
+  openMerchantScreen,
+  openTeamScreen,
+  pay,
+  payAsTeam,
+} from "./sale";
 
 const screenshotDir = fileURLToPath(new URL("../scratch/shots/", import.meta.url));
 
@@ -99,11 +107,6 @@ async function bookAndPayDeposit(page: Page, frame: FrameLocator, date: string) 
   if (!startsAt) throw new Error("No se encontró la hora elegida.");
   await firstSlot.click();
 
-  const frameSrc = await page.locator("iframe").getAttribute("src");
-  if (!frameSrc) throw new Error("No se encontró la pantalla de cliente.");
-  const frameURL = new URL(frameSrc, page.url());
-  const installID = frameURL.searchParams.get("install_id");
-  if (!installID) throw new Error("La pantalla pública no mostró la instalación.");
   const responsePromise = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname === "/appointments" && response.request().method() === "POST";
@@ -114,16 +117,10 @@ async function bookAndPayDeposit(page: Page, frame: FrameLocator, date: string) 
   const booking: { folio: string } = await response.json();
   await pay(page);
 
-  const appointmentURL = new URL(`/appointments/${booking.folio}`, frameURL.origin);
-  appointmentURL.searchParams.set("install_id", installID);
-  await expect
-    .poll(async () => {
-      const appointment = await page.request.get(appointmentURL.toString());
-      if (!appointment.ok()) return "missing";
-      return ((await appointment.json()) as { status: string }).status;
-    })
-    .toBe("booked");
-  return { folio: booking.folio, startsAt, serviceID, installID, origin: frameURL.origin };
+  const reader = await openCustomerReader(page);
+  await expect.poll(() => reader.appointmentStatus(booking.folio)).toBe("booked");
+  await reader.close();
+  return { folio: booking.folio, startsAt, serviceID };
 }
 
 function todayInMexicoCity() {
@@ -176,18 +173,9 @@ test("el dueño configura un servicio, su anticipo y ve horarios libres", async 
   );
 
   const customer = await owner.context().newPage();
-  await openCustomerScreen(customer, "citas");
-  await expect(customer.locator("iframe")).toHaveAttribute("src", /[?&]install_id=/);
-  const frameSrc = await customer.locator("iframe").getAttribute("src");
-  if (!frameSrc) throw new Error("La pantalla pública no mostró la instalación.");
-  const frameURL = new URL(frameSrc);
-  const installID = frameURL.searchParams.get("install_id");
-  expect(installID).not.toBeNull();
-  const catalogURL = new URL("/catalog", frameURL.origin);
-  catalogURL.searchParams.set("install_id", String(installID));
-  const catalogResponse = await owner.request.get(catalogURL.toString());
-  expect(catalogResponse.ok()).toBe(true);
-  const catalog: {
+  const customerFrame = await openCustomerScreen(customer, "citas");
+  await expect(customerFrame.locator("#loading")).toBeHidden();
+  const catalog = await callFromScreen<{
     services: Array<{
       id: string;
       name: string;
@@ -196,9 +184,8 @@ test("el dueño configura un servicio, su anticipo y ve horarios libres", async 
       deposit_cents: number;
       refund_hours: number;
     }>;
-  } = await catalogResponse.json();
+  }>(customerFrame, "GET", "catalog");
   const corte = catalog.services.find((service) => service.name === "Corte");
-  expect(corte).toBeDefined();
   if (!corte) throw new Error("Corte no apareció en el catálogo.");
   expect(corte).toMatchObject({
     name: "Corte",
@@ -207,14 +194,10 @@ test("el dueño configura un servicio, su anticipo y ve horarios libres", async 
     deposit_cents: 5000,
     refund_hours: 3,
   });
-
-  const slotsURL = new URL("/slots", frameURL.origin);
-  slotsURL.searchParams.set("install_id", String(installID));
-  slotsURL.searchParams.set("service_id", corte.id);
-  slotsURL.searchParams.set("date", tomorrowInMexicoCity());
-  const slotsResponse = await owner.request.get(slotsURL.toString());
-  expect(slotsResponse.ok()).toBe(true);
-  expect(await slotsResponse.json()).not.toHaveLength(0);
+  const query = new URLSearchParams({ service_id: corte.id, date: tomorrowInMexicoCity() });
+  expect(await callFromScreen<string[]>(customerFrame, "GET", `slots?${query}`)).not.toHaveLength(
+    0,
+  );
   await customer.close();
 
   const settingsURL = await owner.locator("iframe").getAttribute("src");
@@ -357,30 +340,16 @@ test("el cliente aparta Corte, paga el anticipo y consulta su folio", async ({ b
   );
   await pay(customer);
 
-  const iframeURL = new URL(iframeSrc);
-  const installID = iframeURL.searchParams.get("install_id");
-  if (!installID) throw new Error("La pantalla pública no mostró la instalación.");
-  const catalogResponse = await customer.request.get(
-    `${iframeURL.origin}/catalog?install_id=${installID}`,
-  );
-  expect(catalogResponse.ok()).toBe(true);
-  const catalog: { services: Array<{ id: string; name: string }> } = await catalogResponse.json();
-  const corte = catalog.services.find((service) => service.name === "Corte");
+  const reader = await openCustomerReader(customer);
+  const corte = (await reader.catalog()).services.find((service) => service.name === "Corte");
   if (!corte) throw new Error("Corte no apareció en el catálogo.");
-  const query = new URLSearchParams({
-    install_id: installID,
-    service_id: corte.id,
-    date: tomorrow,
-  });
-  const slotsURL = new URL("/slots", iframeURL.origin);
-  slotsURL.search = query.toString();
   await expect
     .poll(async () => {
-      const response = await customer.request.get(slotsURL.toString());
-      const slots: string[] = await response.json();
+      const slots = await reader.freeSlots(corte.id, tomorrow);
       return slots.some((slot) => new Date(slot).getTime() === new Date(startsAt).getTime());
     })
     .toBe(false);
+  await reader.close();
 
   const lookupContext = await browser.newContext();
   const lookupPage = await lookupContext.newPage();
@@ -493,14 +462,9 @@ test("el cliente puede pagar el resto desde el folio", async ({ browser }) => {
   await expect(chargeRest).toBeVisible();
   await chargeRest.click();
   await pay(restPage);
-  const appointmentURL = new URL(`/appointments/${booking.folio}`, booking.origin);
-  appointmentURL.searchParams.set("install_id", booking.installID);
-  await expect
-    .poll(async () => {
-      const response = await restPage.request.get(appointmentURL.toString());
-      return ((await response.json()) as { status: string }).status;
-    })
-    .toBe("paid");
+  const reader = await openCustomerReader(restPage);
+  await expect.poll(() => reader.appointmentStatus(booking.folio)).toBe("paid");
+  await reader.close();
 
   const statusPage = await context.newPage();
   const statusFrame = await openCustomerScreen(statusPage, "citas");
@@ -538,19 +502,16 @@ test("el dueño devuelve el anticipo y libera la hora", async ({ browser }) => {
   await expect(card.getByText("Devuelto")).toBeVisible();
   await expect(card.getByText("Anticipo: $50.00", { exact: true })).toBeVisible();
 
-  const slotsURL = new URL("/slots", booking.origin);
-  slotsURL.searchParams.set("install_id", booking.installID);
-  slotsURL.searchParams.set("service_id", booking.serviceID);
-  slotsURL.searchParams.set("date", tomorrowInMexicoCity());
+  const reader = await openCustomerReader(customer);
   await expect
     .poll(async () => {
-      const response = await customer.request.get(slotsURL.toString());
-      const slots: string[] = await response.json();
+      const slots = await reader.freeSlots(booking.serviceID, tomorrowInMexicoCity());
       return slots.some(
         (slot) => new Date(slot).getTime() === new Date(booking.startsAt).getTime(),
       );
     })
     .toBe(true);
+  await reader.close();
   await context.close();
 });
 

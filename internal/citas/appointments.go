@@ -171,78 +171,43 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 	}
 	appointmentID, chargeID := uuid.New(), uuid.New()
 
-	service, err := readBookableService(ctx, s.db, install, serviceID)
-	if err != nil {
-		return AppointmentProposal{}, err
-	}
-	rule, err := readRules(ctx, s.db, install)
-	if err != nil {
-		return AppointmentProposal{}, err
-	}
-	deposit := DepositCents(service.PriceCents, rule)
-	if !quoteMatches(service, rule, expectedPrice, expectedDeposit, expectedRefundHours) {
-		return AppointmentProposal{}, changedDepositQuote(service, rule)
-	}
-	now, err := appointmentNow(ctx, s.db)
-	if err != nil {
-		return AppointmentProposal{}, err
-	}
-	available, err := appointmentSlotAvailable(ctx, s.db, install, service, rule, startsAt, now, loc)
-	if err != nil {
-		return AppointmentProposal{}, err
-	}
-	if !available {
-		return AppointmentProposal{}, ErrSlotTaken
-	}
-	localStart := startsAt.In(loc)
-	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
-		SessionToken: pass,
-		InstallID:    install,
-		AmountCents:  deposit,
-		Concept:      appointmentConcept(folio, localStart),
-		Metadata:     map[string]string{"charge_id": chargeID.String()},
-	})
-	if err != nil {
-		return AppointmentProposal{}, err
-	}
-
+	// The hold and its charge are saved before SALE hears about them: a payment for a proposal
+	// whose charge is unknown could never be matched to an appointment.
+	var deposit int64
 	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := lockInstall(ctx, tx, install); err != nil {
 			return fmt.Errorf("lock appointment booking: %w", err)
 		}
-		bookable, err := readBookableService(ctx, tx, install, serviceID)
-		if errors.Is(err, ErrNotFound) {
-			return ErrSlotTaken
-		}
+		service, err := readBookableService(ctx, tx, install, serviceID)
 		if err != nil {
 			return err
 		}
-		currentRule, err := readRules(ctx, tx, install)
+		rule, err := readRules(ctx, tx, install)
 		if err != nil {
 			return err
 		}
-		if !quoteMatches(bookable, currentRule, expectedPrice, expectedDeposit, expectedRefundHours) {
-			return changedDepositQuote(bookable, currentRule)
+		if !quoteMatches(service, rule, expectedPrice, expectedDeposit, expectedRefundHours) {
+			return changedDepositQuote(service, rule)
 		}
 		now, err := appointmentNow(ctx, tx)
 		if err != nil {
 			return err
 		}
-		available, err := appointmentSlotAvailable(ctx, tx, install, bookable, currentRule, startsAt, now, loc)
+		available, err := appointmentSlotAvailable(ctx, tx, install, service, rule, startsAt, now, loc)
 		if err != nil {
 			return err
 		}
 		if !available {
 			return ErrSlotTaken
 		}
-		depositText := DepositText(deposit, currentRule.RefundHours)
+		deposit = DepositCents(service.PriceCents, rule)
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO appointments (
 				id, install_id, folio, service_id, service_name, minutes, price_cents,
 				deposit_cents, refund_hours, deposit_text, starts_at, status, hold_until
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'held', $12)`,
-			appointmentID, install, folio, bookable.ID, bookable.Name, bookable.Minutes, bookable.PriceCents,
-			deposit, currentRule.RefundHours, depositText, startsAt, now.Add(10*time.Minute),
+			appointmentID, install, folio, service.ID, service.Name, service.Minutes, service.PriceCents,
+			deposit, rule.RefundHours, DepositText(deposit, rule.RefundHours), startsAt, now.Add(10*time.Minute),
 		); err != nil {
 			return fmt.Errorf("insert appointment: %w", err)
 		}
@@ -258,7 +223,33 @@ func (s *Service) ProposeAppointment(ctx context.Context, pass string, install, 
 	if err != nil {
 		return AppointmentProposal{}, err
 	}
+	proposalID, err := s.sale.ProposeFrom(ctx, sale.CustomerScreen, sale.Proposal{
+		SessionToken: pass,
+		InstallID:    install,
+		AmountCents:  deposit,
+		Concept:      appointmentConcept(folio, startsAt.In(loc)),
+		Metadata:     map[string]string{"charge_id": chargeID.String()},
+	})
+	if err != nil {
+		s.discardHold(ctx, install, appointmentID, chargeID)
+		return AppointmentProposal{}, err
+	}
 	return AppointmentProposal{Folio: folio, ProposalID: proposalID}, nil
+}
+
+// discardHold frees a slot whose proposal SALE refused. If this fails the hold still expires on its own.
+func (s *Service) discardHold(ctx context.Context, install, appointmentID, chargeID uuid.UUID) {
+	ctx = context.WithoutCancel(ctx)
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM charges WHERE id = $1 AND install_id = $2 AND payment_id IS NULL`, chargeID, install); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM appointments WHERE id = $1 AND install_id = $2 AND status = 'held'`, appointmentID, install)
+		return err
+	})
+	if err != nil {
+		s.log.Error("discard a hold after SALE refused its proposal", "install_id", install, "appointment_id", appointmentID, "error", err)
+	}
 }
 
 var (
@@ -316,38 +307,22 @@ func restConcept(folio, serviceName string) string {
 	return prefix + string(name)
 }
 
-func (s *Service) ProposeRest(ctx context.Context, pass string, install uuid.UUID, folio, source string) (string, error) {
-	if install == uuid.Nil || folio == "" || (source != "customer" && source != "team") {
+func (s *Service) ProposeRest(ctx context.Context, pass string, install uuid.UUID, folio string, screen sale.Screen) (string, error) {
+	if install == uuid.Nil || folio == "" || (screen != sale.CustomerScreen && screen != sale.TeamScreen) {
 		return "", ErrInvalidAppointment
 	}
-	appointment, err := readRestAppointment(ctx, s.db, install, folio)
-	if err != nil {
-		return "", err
-	}
-	if err := restStateError(appointment); err != nil {
-		return "", err
-	}
-	remainder := appointment.PriceCents - appointment.DepositCents
 	chargeID := uuid.New()
-	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
-		SessionToken: pass,
-		InstallID:    install,
-		AmountCents:  remainder,
-		Concept:      restConcept(appointment.Folio, appointment.ServiceName),
-		Metadata:     map[string]string{"charge_id": chargeID.String()},
-	})
-	if err != nil {
-		return "", err
-	}
-	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+	var appointment restAppointment
+	// The charge is saved before SALE hears about it, so a payment can always be matched to it.
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := lockInstall(ctx, tx, install); err != nil {
 			return fmt.Errorf("lock rest proposal: %w", err)
 		}
-		current, err := readRestAppointment(ctx, tx, install, folio)
-		if err != nil {
+		var err error
+		if appointment, err = readRestAppointment(ctx, tx, install, folio); err != nil {
 			return err
 		}
-		if err := restStateError(current); err != nil {
+		if err := restStateError(appointment); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
@@ -355,7 +330,7 @@ func (s *Service) ProposeRest(ctx context.Context, pass string, install uuid.UUI
 			SELECT $1, $2, id, 'rest', $4, $5
 			FROM appointments
 			WHERE install_id = $2 AND upper(folio) = upper($3)`,
-			chargeID, install, folio, source, remainder); err != nil {
+			chargeID, install, folio, string(screen), appointment.PriceCents-appointment.DepositCents); err != nil {
 			return fmt.Errorf("insert appointment rest charge: %w", err)
 		}
 		return nil
@@ -363,7 +338,26 @@ func (s *Service) ProposeRest(ctx context.Context, pass string, install uuid.UUI
 	if err != nil {
 		return "", err
 	}
+	proposalID, err := s.sale.ProposeFrom(ctx, screen, sale.Proposal{
+		SessionToken: pass,
+		InstallID:    install,
+		AmountCents:  appointment.PriceCents - appointment.DepositCents,
+		Concept:      restConcept(appointment.Folio, appointment.ServiceName),
+		Metadata:     map[string]string{"charge_id": chargeID.String()},
+	})
+	if err != nil {
+		s.discardCharge(ctx, install, chargeID)
+		return "", err
+	}
 	return proposalID, nil
+}
+
+// discardCharge forgets a charge whose proposal SALE refused, so it is not mistaken for an unpaid one.
+func (s *Service) discardCharge(ctx context.Context, install, chargeID uuid.UUID) {
+	if _, err := s.db.Exec(context.WithoutCancel(ctx), `
+		DELETE FROM charges WHERE id = $1 AND install_id = $2 AND payment_id IS NULL`, chargeID, install); err != nil {
+		s.log.Error("discard a charge after SALE refused its proposal", "install_id", install, "charge_id", chargeID, "error", err)
+	}
 }
 
 func (s *Service) Appointment(ctx context.Context, install uuid.UUID, folio string) (AppointmentSummary, error) {
@@ -439,7 +433,7 @@ func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment)
 		FROM charges WHERE id = $1 AND install_id = $2
 		FOR UPDATE`, chargeID, paid.InstallID).Scan(&appointmentID, &kind, &paymentID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.log.Warn("payment references an unknown charge", "install_id", paid.InstallID, "charge_id", chargeID)
+		s.reportUnknownCharge(paid, chargeID)
 		return nil
 	}
 	if err != nil {
@@ -522,6 +516,13 @@ func (s *Service) PaymentPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment)
 		return fmt.Errorf("book paid appointment: %w", err)
 	}
 	return nil
+}
+
+// reportUnknownCharge makes a payment with no matching charge visible to whoever runs the module: the money
+// reached the business but no appointment can be tied to it. Nothing about the payer is logged.
+func (s *Service) reportUnknownCharge(paid sale.Payment, chargeID uuid.UUID) {
+	s.log.Error("payment references a charge this module has no row for",
+		"install_id", paid.InstallID, "charge_id", chargeID, "payment_id", paid.PaymentID, "amount_cents", paid.AmountCents)
 }
 
 func newFolio() (string, error) {

@@ -1,6 +1,8 @@
 // The helpers ship with the kit, together with the SALE version they are tested against.
 // Only what is specific to this module lives here.
-import { expect, type Page } from "@playwright/test";
+import { expect, type FrameLocator, type Page } from "@playwright/test";
+
+import { openCustomerScreen } from "../kit/e2e/sale";
 
 export * from "../kit/e2e/sale";
 
@@ -32,4 +34,40 @@ export async function payAsTeam(page: Page) {
   await expect(page.getByRole("heading", { name: "Ya te pagaron" })).toBeVisible({
     timeout: 15_000,
   });
+}
+
+/** Calls the module server from inside one of its screens, so the request carries that screen's own pass. */
+export async function callFromScreen<T>(
+  frame: FrameLocator,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  return frame.locator("body").evaluate(
+    async (_body, request) => {
+      const { call } = await import(new URL("ui/sale.js", location.href).href);
+      return call(request.method, request.path, request.body);
+    },
+    { method, path, body },
+  ) as Promise<T>;
+}
+
+/** Opens a fresh customer screen, like a second phone, to read what the module tells customers. */
+export async function openCustomerReader(page: Page) {
+  const reader = await page.context().newPage();
+  const frame = await openCustomerScreen(reader, "citas");
+  await expect(frame.locator("#loading")).toBeHidden();
+  return {
+    appointmentStatus: async (folio: string) =>
+      (await callFromScreen<{ status: string }>(frame, "GET", `appointments/${folio}`)).status,
+    freeSlots: (serviceID: string, date: string) =>
+      callFromScreen<string[]>(
+        frame,
+        "GET",
+        `slots?${new URLSearchParams({ service_id: serviceID, date })}`,
+      ),
+    catalog: () =>
+      callFromScreen<{ services: Array<{ id: string; name: string }> }>(frame, "GET", "catalog"),
+    close: () => reader.close(),
+  };
 }

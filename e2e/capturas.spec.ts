@@ -1,8 +1,22 @@
+import { mkdir } from "node:fs/promises";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type FrameLocator, type Locator, type Page, test } from "@playwright/test";
-import { openCustomerScreen, openMerchantScreen, openTeamScreen, pay, payAsTeam } from "./sale";
+import {
+  openCustomerReader,
+  openCustomerScreen,
+  openMerchantScreen,
+  openTeamScreen,
+  pay,
+  payAsTeam,
+} from "./sale";
 
-type CaptureBooking = { folio: string; date: string; origin: string; installID: string };
+test.skip(!process.env.CAPTURAS, "Solo con make capturas");
+
+const shotsDirectory = fileURLToPath(new URL("../docs/capturas", import.meta.url));
+
+type CaptureBooking = { folio: string; date: string };
+type Screen = Page | FrameLocator;
 
 async function ensureCorte(settings: FrameLocator) {
   const rows = settings.locator("#service-list > li");
@@ -51,7 +65,7 @@ async function configureCitas(page: Page, settings: FrameLocator) {
   expect((await saved).status()).toBe(204);
 }
 
-async function selectCorte(frame: FrameLocator): Promise<string> {
+async function selectCorte(frame: Screen): Promise<string> {
   await frame.locator("#service").selectOption({ label: "Corte · $200.00" });
   const slot = frame.locator("#slot-list button").first();
   const days = frame.locator("#day-list button");
@@ -74,11 +88,6 @@ async function selectCorte(frame: FrameLocator): Promise<string> {
 }
 
 async function bookAndPay(page: Page, frame: FrameLocator, date: string): Promise<CaptureBooking> {
-  const frameSrc = await page.locator("iframe").getAttribute("src");
-  if (!frameSrc) throw new Error("No se encontró la pantalla de cliente.");
-  const frameURL = new URL(frameSrc, page.url());
-  const installID = frameURL.searchParams.get("install_id");
-  if (!installID) throw new Error("La pantalla pública no mostró la instalación.");
   const responsePromise = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === "/appointments" &&
@@ -89,78 +98,111 @@ async function bookAndPay(page: Page, frame: FrameLocator, date: string): Promis
   expect(response.ok()).toBe(true);
   const booking: { folio: string } = await response.json();
   await pay(page);
-  const appointmentURL = new URL(`/appointments/${booking.folio}`, frameURL.origin);
-  appointmentURL.searchParams.set("install_id", installID);
-  await expect
-    .poll(async () => {
-      const appointment = await page.request.get(appointmentURL.toString());
-      if (!appointment.ok()) return "missing";
-      return ((await appointment.json()) as { status: string }).status;
-    })
-    .toBe("booked");
-  return { ...booking, date, origin: frameURL.origin, installID };
+  await waitForStatus(page, booking.folio, "booked");
+  return { ...booking, date };
 }
 
-async function waitForStatus(page: Page, booking: CaptureBooking, status: string) {
-  const appointmentURL = new URL(`/appointments/${booking.folio}`, booking.origin);
-  appointmentURL.searchParams.set("install_id", booking.installID);
-  await expect
-    .poll(async () => {
-      const appointment = await page.request.get(appointmentURL.toString());
-      if (!appointment.ok()) return "missing";
-      return ((await appointment.json()) as { status: string }).status;
-    })
-    .toBe(status);
+async function waitForStatus(page: Page, folio: string, status: string) {
+  const reader = await openCustomerReader(page);
+  await expect.poll(() => reader.appointmentStatus(folio)).toBe(status);
+  await reader.close();
 }
 
-test("capture Citas screens for the README", async ({ browser, page }) => {
-  test.skip(process.env.CAPTURAS !== "1", "Set CAPTURAS=1 to generate README images.");
+/** SALE's frame gives the customer and team screens their margin; outside it, add the same one. */
+const frameMargin = (page: Page) =>
+  page.evaluate(() => {
+    if (!document.body.classList.contains("merchant")) document.body.style.padding = "16px 20px";
+  });
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  let settings = await openMerchantScreen(page, "citas");
-  await configureCitas(page, settings);
+async function capture(
+  page: Page,
+  name: string,
+  width: number,
+  prepare?: (screen: Page) => Promise<void>,
+  only?: string,
+) {
+  const url = await page.locator("iframe").getAttribute("src");
+  await page.goto(String(url));
+  await page.setViewportSize({ width, height: 844 });
+  await frameMargin(page);
+  await prepare?.(page);
+  const options = {
+    path: resolve(shotsDirectory, `${name}-${width}.png`),
+    animations: "disabled",
+  } as const;
+  if (only) await page.locator(only).screenshot(options);
+  else await page.screenshot({ ...options, fullPage: true });
+}
+
+test("capturas del módulo", async ({ browser, page }) => {
+  await mkdir(shotsDirectory, { recursive: true });
+
+  const owner = await browser.newPage();
+  const settings = await openMerchantScreen(owner, "citas");
+  await configureCitas(owner, settings);
+  await owner.close();
+
+  const customerCapture = await browser.newPage();
+  await openCustomerScreen(customerCapture, "citas");
+  await capture(customerCapture, "customer", 390, async (screen) => {
+    await selectCorte(screen);
+    await expect(screen.locator("#deposit-text")).toContainText(
+      "Si cancelas al menos 3 horas antes",
+    );
+  });
+  await customerCapture.close();
 
   const customer = await openCustomerScreen(page, "citas");
   const customerDate = await selectCorte(customer);
-  await expect(customer.locator("#deposit-text")).toContainText(
-    "Si cancelas al menos 3 horas antes",
-  );
-  await customer.locator("#summary").screenshot({
-    path: fileURLToPath(new URL("../docs/capturas/customer-390.png", import.meta.url)),
-  });
   const booking = await bookAndPay(page, customer, customerDate);
+
+  const teamCapture = await browser.newPage();
+  await openTeamScreen(teamCapture, "citas");
+  await capture(teamCapture, "team", 390, async (screen) => {
+    await screen.getByLabel("Folio de la cita").fill(booking.folio);
+    await screen.getByRole("button", { name: "Consultar cita" }).click();
+    await expect(screen.getByRole("heading", { name: "Apartada" })).toBeVisible();
+  });
+  await teamCapture.close();
 
   const team = await openTeamScreen(page, "citas");
   await team.getByLabel("Folio de la cita").fill(booking.folio);
   await team.getByRole("button", { name: "Consultar cita" }).click();
-  await expect(team.getByRole("heading", { name: "Apartada" })).toBeVisible();
-  await team.locator("body").screenshot({
-    path: fileURLToPath(new URL("../docs/capturas/team-390.png", import.meta.url)),
-  });
   await team.getByRole("button", { name: /Cobrar resto \$150/ }).click();
   await payAsTeam(page);
-  await waitForStatus(page, booking, "paid");
+  await waitForStatus(page, booking.folio, "paid");
 
   const cashContext = await browser.newContext();
   const secondCustomer = await cashContext.newPage();
-  await secondCustomer.setViewportSize({ width: 390, height: 844 });
   const secondCustomerFrame = await openCustomerScreen(secondCustomer, "citas");
   const cashDate = await selectCorte(secondCustomerFrame);
   const cashBooking = await bookAndPay(secondCustomer, secondCustomerFrame, cashDate);
   await cashContext.close();
-  settings = await openMerchantScreen(page, "citas");
-  const agendaDate = settings.locator("#agenda-date");
+
+  const cashOwner = await browser.newPage();
+  const cashScreen = await openMerchantScreen(cashOwner, "citas");
+  const agendaDate = cashScreen.locator("#agenda-date");
   let currentDate = await agendaDate.getAttribute("data-date");
   while (currentDate && currentDate < cashBooking.date) {
-    await settings.getByRole("button", { name: "Día siguiente" }).click();
+    await cashScreen.getByRole("button", { name: "Día siguiente" }).click();
     currentDate = await agendaDate.getAttribute("data-date");
   }
-  const cashCard = settings.locator(`[data-folio="${cashBooking.folio}"]`);
+  const cashCard = cashScreen.locator(`[data-folio="${cashBooking.folio}"]`);
   await cashCard.getByRole("button", { name: "Pagó en efectivo" }).click();
   await cashCard.getByRole("button", { name: "Confirmar efectivo" }).click();
-  await expect(settings.locator("#week-summary")).toHaveAttribute("aria-busy", "false");
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await settings.locator("#week-summary").screenshot({
-    path: fileURLToPath(new URL("../docs/capturas/merchant-1280.png", import.meta.url)),
-  });
+  await expect(cashScreen.locator("#week-summary")).toHaveAttribute("aria-busy", "false");
+  await cashOwner.close();
+
+  const summaryPage = await browser.newPage();
+  await openMerchantScreen(summaryPage, "citas");
+  await capture(
+    summaryPage,
+    "merchant",
+    1280,
+    async (screen) => {
+      await expect(screen.locator("#week-summary")).toHaveAttribute("aria-busy", "false");
+    },
+    "#week-summary",
+  );
+  await summaryPage.close();
 });
