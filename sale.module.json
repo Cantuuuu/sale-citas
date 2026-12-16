@@ -5,7 +5,7 @@
   "name": "Citas con anticipo",
   "description": "Agenda servicios con anticipo, propone el resto por folio y consulta pagos, devoluciones y pagos de más por semana.",
   "icon": "/icon.png",
-  "website": "https://github.com/Cantuuuu/sale-citas",
+  "website": "https://github.com/crucerlabs/sale-citas",
   "keywords": [
     "citas",
     "agenda",
