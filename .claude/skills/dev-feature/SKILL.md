@@ -72,7 +72,7 @@ Take the first incomplete milestone that isn't ⛔. For each TODO:
 - Write the failing test, then the minimum that passes it, then tidy up. Server tests live next to the code in `internal/<module>/` and use `saletest.DB`, `saletest.NewCore` and `saletest.SendEvent`; browser tests live in `e2e/` and use `e2e/sale.ts`.
 - Stay in scope: larger than expected → a `🆕` TODO; unrelated problems you spot get noted, not fixed.
 - Run the nearest tests as you go:
-  - Go: `. dev/env.sh && go test -run <TestName> ./internal/...` (without `dev/env.sh` the database tests are skipped and still look green; PostgreSQL must be up, `make test` starts it).
+  - Go: `. dev/env.sh && go test -run <TestName> ./internal/...` (without `dev/env.sh` the database tests are skipped and still look green; PostgreSQL and the module's database must be up: `make test` creates both).
   - Browser: `cd e2e && pnpm exec playwright test <file>`, with `make dev` running the current code.
 - Mark it `- [x]` in the spec with a short note.
 
@@ -111,6 +111,7 @@ Don't push or open a PR. Report:
 | `Done when` fails | Treat it as a failing test. Never mark the milestone ✅ |
 | `Done when` needs a person looking | Do the automatable part, give exact steps for the rest, and mark ✅ after they confirm |
 | Docker isn't running or its ports are taken | Say so; `make test`, `make conforme` and `make e2e` need it. Never report them as passed |
+| Tests fail after a kit update (`make kit` or the daily `actualizar` workflow) | Read `kit/CAMBIOS.md`: it says what to copy into the module's own files |
 
 ## Red flags
 

@@ -15,7 +15,7 @@ Quien pide el cambio puede no saber programar. Háblale en su idioma, corto y si
 
 Las decisiones que cambian qué hace el módulo o cómo se ve son de quien lo pidió: explícale las opciones en corto, con tu recomendación, y pregúntale. Lo que aprendas del proyecto y haya que recordar siempre va en este archivo o, con `dev-sync-skills`, en `.claude/skills/_shared/project-profile.md`.
 
-Este módulo es **Citas con anticipo**: configura servicios y horarios; aparta citas con un anticipo, consulta folios, propone el resto a SALE y presenta la agenda y el resumen semanal. No guarda nombre, celular, motivo ni datos personales de quien paga. Las devoluciones se hacen manualmente desde SALE; el efectivo solo lo anota el comercio y SALE no lo comprueba. `migrations/00002_citas.sql` prepara servicios, reglas, citas y cargos; `migrations/00004_extra.sql` marca cargos de más; la migración `00001` se queda.
+Este módulo es **Citas con anticipo**: configura servicios y horarios; aparta citas con un anticipo, consulta folios, propone el resto a SALE y presenta la agenda y el resumen semanal. No guarda nombre, celular, motivo ni datos personales de quien paga. Las devoluciones se hacen manualmente desde SALE; el efectivo solo lo anota el comercio y SALE no lo comprueba. `migrations/00002_citas.sql` prepara servicios, reglas, citas y cargos; `migrations/00004_extra.sql` marca cargos de más; `migrations/00005_outside.sql` agrega los cargos que el comercio cerró fuera de SALE; la migración `00001` se queda.
 
 **Publicar y registrar lo hace la persona**, siguiendo "Para publicarlo" del `README.md`. La llave la escribe ella en su terminal con `make registro`, y el secreto que le contesta lo pone ella en su servidor: nunca se los pidas en el chat ni los guardes en el repositorio. Tú preparas la ficha y le dices qué revisará SALE.
 
@@ -23,12 +23,13 @@ Este módulo es **Citas con anticipo**: configura servicios y horarios; aparta c
 
 - **Dinero en centavos enteros.** El total lo calcula el servidor con sus propios precios, nunca el navegador.
 - **Solo `payment.paid` prueba un pago.** Con una cuenta de prueba se cobra $0.01 aunque el pedido sume más: guarda tu total al proponer.
-- **Todo va separado por `install_id`.** Lo privado pasa por `AsMerchant`, en cada solicitud.
+- **Todo va separado por `install_id`.** Lo que una pantalla lee o guarda pasa por `AsCustomer`, `AsTeam` o `AsMerchant`, en cada solicitud, con el `install_id` que devuelven y no el de la dirección.
 - **Ningún dato personal de quien paga.** Nunca pidas celular, tarjeta ni contraseñas. Si guardas algo por `payer_ref`, bórralo con `payer.forgotten`.
 - **Secretos, pases y `payer_ref`** nunca en logs, errores, pruebas ni Git.
 - **Pantallas:** nada de otros sitios, nada de estilos o scripts dentro del HTML. Usa `ui/sale.css` y `ui/sale.js`. Textos en español de México, de tú, cortos.
 - **Servicios ajenos:** solo desde el servidor, con límite de tiempo y declarados en `external_services`.
-- **No edites `kit/`** ni las skills que lista `SKILLS` en el `Makefile`: `make kit` y la acción diaria los reemplazan. Si le falta algo, resuélvelo en tu código y dilo; lo propio del proyecto va en `project-profile.md`.
+- **Cada pantalla, lo suyo:** antes de hacer o cambiar una, lee su tarjeta en `kit/contract/screens.md`. Cada una con sus propias rutas, y cada ruta propone con `ProposeFrom` y su pantalla.
+- **No edites `kit/`** ni las skills que lista `SKILLS` en el `Makefile`: `make kit` y la acción diaria los reemplazan. Si le falta algo, resuélvelo en tu código y dilo; lo propio del proyecto va en `project-profile.md`. Lo que la plantilla cambia fuera del kit está en `kit/CAMBIOS.md`: después de `make kit`, trae a tu módulo lo que diga.
 - **La ficha publicada no manda:** SALE usa la que aprobó. No quites ni muevas una ruta de `screens` o `events` hasta que apruebe la nueva; mientras, deja las dos. `make dev` toma tus cambios, ya aceptados, en cuanto reinicias `make run`; SALE de verdad, no. Reglas completas: `kit/contract/README.md`.
 - **El `id` no cambia nunca** después de registrarlo: otro `id` es otro módulo, con otra llave.
 - **La marca la pone SALE:** el nombre y el ícono del módulo van arriba del marco y en comprobantes; no los repitas arriba de tu pantalla.
@@ -42,11 +43,12 @@ Este módulo es **Citas con anticipo**: configura servicios y horarios; aparta c
 
 ## Mapa
 
-| Dónde             | Qué                                                                                                                     |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `kit/contract/`   | El contrato: `capabilities.md`, `screens.md`, `events.md`, `openapi.yaml`, `schemas/`                                   |
-| `kit/sale/`       | `Client` (proponer, `AsMerchant`), `Receiver` (eventos), `Render` (pantallas), `OpenDB`, `Migrate`, `Handler` y `Serve` |
-| `kit/saletest/`   | Base aparte, eventos firmados y un SALE falso para las pruebas                                                          |
-| `internal/citas/` | Servicios, anticipos, disponibilidad, reservas, folios, agenda, resumen semanal, pantallas y pruebas                    |
-| `cmd/server/`     | Variables, rutas y arranque                                                                                             |
-| `e2e/sale.ts`     | Pagar y entrar como comercio en las pruebas de navegador                                                                |
+| Dónde              | Qué                                                                                                                                                  |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kit/contract/`    | El contrato: `capabilities.md`, `screens.md`, `events.md`, `openapi.yaml`, `schemas/`                                                                |
+| `kit/sale/`        | `Client` (`ProposeFrom`, `AsCustomer`, `AsTeam`, `AsMerchant`), `Receiver` (eventos), `Render` (pantallas), `OpenDB`, `Migrate`, `Handler` y `Serve` |
+| `kit/sale-dev.env` | La versión de SALE compilado con la que corren `make dev` y las pruebas                                                                              |
+| `kit/saletest/`    | Base aparte, eventos firmados y un SALE falso para las pruebas                                                                                       |
+| `internal/citas/`  | Servicios, anticipos, disponibilidad, reservas, folios, agenda, resumen semanal, pantallas y pruebas                                                 |
+| `cmd/server/`      | Variables, rutas y arranque                                                                                                                          |
+| `kit/e2e/sale.ts`  | Abrir cada pantalla, pagar y entrar como comercio en las pruebas de navegador; `e2e/sale.ts` los importa y añade lo propio                           |

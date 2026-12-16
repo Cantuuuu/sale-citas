@@ -38,9 +38,7 @@ func newTestApp(t *testing.T) *testApp {
 	service := citas.New(db, core.Client(t, "citas"), origins, slog.New(slog.DiscardHandler))
 	routes := http.NewServeMux()
 	service.Routes(routes)
-	events, err := sale.Receiver(db, slog.New(slog.DiscardHandler), "citas", saletest.Secret, sale.Handlers{
-		sale.PaymentPaid: service.PaymentPaid,
-	})
+	events, err := sale.Receiver(db, slog.New(slog.DiscardHandler), "citas", saletest.Secret, service.EventHandlers())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +138,8 @@ func TestMerchantServicesAndRulesStayWithinTheirInstall(t *testing.T) {
 	if w := app.request("DELETE", "/settings/services/"+created.ID.String(), ""); w.Code != http.StatusNoContent {
 		t.Fatalf("deactivate service returned %d: %s", w.Code, w.Body)
 	}
-	w = app.request("GET", "/catalog?install_id="+owner.String(), "")
+	app.customer(owner)
+	w = app.request("GET", "/catalog", "")
 	var catalog struct {
 		Services []json.RawMessage `json:"services"`
 	}
@@ -212,6 +211,7 @@ func TestCatalogPreviewAndSlots(t *testing.T) {
 	app := newTestApp(t)
 	install := uuid.New()
 	app.merchant(install)
+	app.customer(install)
 	serviceResponse := app.request("POST", "/settings/services", `{"name":"Corte","minutes":30,"price_cents":20000}`)
 	if serviceResponse.Code != http.StatusCreated {
 		t.Fatalf("create service returned %d: %s", serviceResponse.Code, serviceResponse.Body)
@@ -273,6 +273,7 @@ func TestSlotsExcludeBusyAppointments(t *testing.T) {
 	app := newTestApp(t)
 	install := uuid.New()
 	app.merchant(install)
+	app.customer(install)
 	serviceResponse := app.request("POST", "/settings/services", `{"name":"Corte","minutes":30,"price_cents":20000}`)
 	var created struct {
 		ID uuid.UUID `json:"id"`
@@ -331,4 +332,12 @@ func TestSlotsExcludeBusyAppointments(t *testing.T) {
 			t.Errorf("slot %s available = %v, want %v", slot, got[slot], want)
 		}
 	}
+}
+
+func (a *testApp) customer(install uuid.UUID) {
+	a.core.OpenAsCustomer(&sale.Customer{InstallID: install})
+}
+
+func (a *testApp) team(install uuid.UUID) {
+	a.core.SignInTeam(&sale.Team{InstallID: install})
 }

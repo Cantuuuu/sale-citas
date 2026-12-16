@@ -2,6 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: ".",
+  // Las capturas solo se toman con make capturas.
+  testIgnore: process.env.CAPTURAS ? [] : ["capturas.spec.ts"],
   // El banco simulado acepta "el último cobro": dos pruebas a la vez se pisarían.
   workers: 1,
   forbidOnly: Boolean(process.env.CI),

@@ -1,6 +1,5 @@
 import { attempt, call, pesos, ready } from "./ui/sale.js";
 
-const installID = new URLSearchParams(location.search).get("install_id");
 const serviceSelect = document.querySelector("#service");
 const bookingFlow = document.querySelector("#booking-flow");
 const loading = document.querySelector("#loading");
@@ -76,11 +75,7 @@ async function loadSlots() {
   slotList.replaceChildren();
   if (!selectedService || !selectedDay) return;
   await attempt(async () => {
-    const query = new URLSearchParams({
-      install_id: installID,
-      service_id: selectedService.id,
-      date: selectedDay,
-    });
+    const query = new URLSearchParams({ service_id: selectedService.id, date: selectedDay });
     const slots = await call("GET", `slots?${query}`);
     slotStep.hidden = false;
     slotsEmpty.hidden = slots.length > 0;
@@ -161,7 +156,6 @@ function appointmentDetails(container, appointment, onRestPaid) {
           const proposal = await call(
             "POST",
             `appointments/${encodeURIComponent(appointment.folio)}/rest`,
-            { install_id: installID },
           );
           const waiting = document.createElement("p");
           waiting.className = "muted";
@@ -183,8 +177,7 @@ function appointmentDetails(container, appointment, onRestPaid) {
 }
 
 async function findAppointment(folio) {
-  const query = new URLSearchParams({ install_id: installID });
-  return call("GET", `appointments/${encodeURIComponent(folio)}?${query}`);
+  return call("GET", `appointments/${encodeURIComponent(folio)}`);
 }
 
 function readSavedFolio() {
@@ -284,7 +277,6 @@ document.querySelector("#book").addEventListener("click", () => {
   attempt(async () => {
     try {
       const response = await call("POST", "appointments", {
-        install_id: installID,
         service_id: selectedService.id,
         starts_at: selectedSlot,
         price_cents: selectedService.price_cents,
@@ -299,8 +291,7 @@ document.querySelector("#book").addEventListener("click", () => {
       ) {
         throw error;
       }
-      const query = new URLSearchParams({ install_id: installID });
-      catalog = await call("GET", `catalog?${query}`);
+      catalog = await call("GET", "catalog");
       selectedService = catalog.services.find((service) => service.id === selectedService.id);
       if (!selectedService) throw error;
       showSummary();
@@ -353,8 +344,7 @@ async function loadCatalog() {
   catalogEmpty.hidden = true;
   document.querySelector("#problem").hidden = true;
   try {
-    const query = new URLSearchParams({ install_id: installID });
-    catalog = await call("GET", `catalog?${query}`);
+    catalog = await call("GET", "catalog");
     serviceSelect.replaceChildren(new Option("Elige un servicio", ""));
     for (const service of catalog.services) {
       serviceSelect.append(

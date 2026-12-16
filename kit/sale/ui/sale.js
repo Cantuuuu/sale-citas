@@ -2,24 +2,31 @@
 
 /** Permiso de un solo propósito que da SALE. Nunca se guarda ni se interpreta. */
 const pass = location.hash.slice(1);
+// Así no queda en el historial ni se copia junto con la dirección.
+history.replaceState(null, "", location.pathname + location.search);
 const NO_CONNECTION = "No hay conexión. Intenta otra vez.";
 
 const tellSale = (message) => parent.postMessage(message, document.body.dataset.saleOrigin);
 
-/** Avisa que la pantalla ya se puede usar. Si no hay nada que ofrecer, no se llama: SALE deja escribir el monto. */
+/** Avisa que la pantalla ya se puede usar. Sin él, SALE avisa que no carga: qué ofrece en cada pantalla, en kit/contract/screens.md. */
 export const ready = () => tellSale({ type: "sale:ready" });
 
 const formatter = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
 export const pesos = (cents) => formatter.format(cents / 100);
 export const toCents = (text) => Math.round(Number(text) * 100);
 
-/** Llama al servidor del módulo con el pase. Un error trae un mensaje para la persona y su status. */
+/** Llama al servidor del módulo con el pase. Un Blob, como una foto, va tal cual; lo demás, en JSON. Un error trae un mensaje para la persona y su status. */
 export async function call(method, path, body) {
+  const isFile = body instanceof Blob;
   const response = await fetch(path, {
     method,
-    headers: { Authorization: `Bearer ${pass}`, "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-    signal: AbortSignal.timeout(20_000),
+    headers: {
+      Authorization: `Bearer ${pass}`,
+      "Content-Type": isFile ? body.type : "application/json",
+    },
+    body: isFile ? body : body && JSON.stringify(body),
+    // Una foto tarda más en subir desde un celular.
+    signal: AbortSignal.timeout(isFile ? 60_000 : 20_000),
   }).catch(() => {
     throw new Error(NO_CONNECTION);
   });

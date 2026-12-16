@@ -1,6 +1,5 @@
 import { attempt, call, pesos, ready } from "./ui/sale.js";
 
-const installID = new URLSearchParams(location.search).get("install_id");
 const lookupForm = document.querySelector("#lookup-form");
 const appointmentCard = document.querySelector("#appointment-card");
 
@@ -16,8 +15,7 @@ function formatDay(value) {
 }
 
 async function findAppointment(folio) {
-  const query = new URLSearchParams({ install_id: installID });
-  return call("GET", `appointments/${encodeURIComponent(folio)}?${query}`);
+  return call("GET", `team/appointments/${encodeURIComponent(folio)}`);
 }
 
 function pollPayment(folio, remaining = 300) {
@@ -72,7 +70,6 @@ function renderAppointment(appointment, paymentComplete = false) {
           const proposal = await call(
             "POST",
             `team/appointments/${encodeURIComponent(appointment.folio)}/rest`,
-            { install_id: installID },
           );
           parent.postMessage(
             { type: "sale:proposal", proposalId: proposal.proposal_id },

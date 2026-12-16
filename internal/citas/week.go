@@ -13,18 +13,19 @@ import (
 var ErrInvalidWeek = errors.New("invalid summary week")
 
 type WeekSummary struct {
-	Start              string             `json:"start"`
-	BookedCount        int64              `json:"booked_count"`
-	PaidCount          int64              `json:"paid_count"`
-	NoShowCount        int64              `json:"no_show_count"`
-	NoShowDepositCents int64              `json:"no_show_deposit_cents"`
-	CancelledCount     int64              `json:"cancelled_count"`
-	DepositCents       int64              `json:"deposit_cents"`
-	RestSaleCents      int64              `json:"rest_sale_cents"`
-	RestCashCents      int64              `json:"rest_cash_cents"`
-	RefundPending      []WeekRefund       `json:"refund_pending"`
-	RefundPendingCents int64              `json:"refund_pending_cents"`
-	Extras             []WeekExtraPayment `json:"extras"`
+	Start               string             `json:"start"`
+	BookedCount         int64              `json:"booked_count"`
+	PaidCount           int64              `json:"paid_count"`
+	NoShowCount         int64              `json:"no_show_count"`
+	NoShowDepositCents  int64              `json:"no_show_deposit_cents"`
+	CancelledCount      int64              `json:"cancelled_count"`
+	DepositCents        int64              `json:"deposit_cents"`
+	DepositOutsideCents int64              `json:"deposit_outside_cents"`
+	RestSaleCents       int64              `json:"rest_sale_cents"`
+	RestCashCents       int64              `json:"rest_cash_cents"`
+	RefundPending       []WeekRefund       `json:"refund_pending"`
+	RefundPendingCents  int64              `json:"refund_pending_cents"`
+	Extras              []WeekExtraPayment `json:"extras"`
 }
 
 type WeekRefund struct {
@@ -88,11 +89,12 @@ func (s *Service) Week(ctx context.Context, install uuid.UUID, requestedStart st
 		SELECT
 			COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'deposit' AND source IN ('customer', 'team')), 0),
 			COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'rest' AND source IN ('customer', 'team')), 0),
-			COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'rest' AND source = 'cash'), 0)
+			COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'rest' AND source IN ('cash', 'outside')), 0),
+			COALESCE(SUM(amount_cents) FILTER (WHERE kind = 'deposit' AND source = 'outside'), 0)
 		FROM charges
 		WHERE install_id = $1 AND NOT extra AND paid_at >= $2 AND paid_at < $3`,
 		install, start, end,
-	).Scan(&summary.DepositCents, &summary.RestSaleCents, &summary.RestCashCents); err != nil {
+	).Scan(&summary.DepositCents, &summary.RestSaleCents, &summary.RestCashCents, &summary.DepositOutsideCents); err != nil {
 		return WeekSummary{}, fmt.Errorf("read weekly payment totals: %w", err)
 	}
 	if err := readWeekRefunds(ctx, tx, install, location, &summary); err != nil {

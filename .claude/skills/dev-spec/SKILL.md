@@ -39,7 +39,7 @@ Cover every row that could apply. "No changes here" is a cheap answer; a missed 
 | Tables | `migrations/` |
 | Manifest | `sale.module.json`: `screens`, `events`, `payer_purpose`, `stores`, `external_services`; how merchants find it: `icon`, `website`, `keywords`, `business_types` |
 | Ready-made pieces | `kit/sale/`, `kit/sale/ui/sale.js`, `kit/saletest/` |
-| Browser tests | `e2e/`, helpers in `e2e/sale.ts` |
+| Browser tests | `e2e/`, helpers in `kit/e2e/sale.ts` (imported through `e2e/sale.ts`) |
 
 ### 3. Assemble
 

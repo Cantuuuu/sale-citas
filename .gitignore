@@ -4,4 +4,8 @@ playwright-report/
 bin/
 scratch/
 .env*
+# This repository keeps its instructions and skills even if a global .gitignore excludes them.
+!CLAUDE.md
+!.claude/
 .claude/settings.local.json
+/infra/produccion.env

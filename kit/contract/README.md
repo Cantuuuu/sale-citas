@@ -6,7 +6,7 @@ Un módulo es un programa aparte que se conecta a SALE **solo por red**, en el l
 | Archivo | Qué trae |
 |---|---|
 | [capabilities.md](capabilities.md) | Qué puede y qué no puede hacer un módulo. Empieza aquí |
-| [screens.md](screens.md) | Cómo se abren sus pantallas dentro de SALE y cómo le hablan |
+| [screens.md](screens.md) | Una tarjeta por pantalla: quién la ve, qué recibe, qué puede su pase y qué no. Cómo le habla a SALE |
 | [events.md](events.md) | Cómo se entera de los pagos |
 | [openapi.yaml](openapi.yaml) | Lo que le puede pedir a SALE |
 | [schemas/](schemas) | La forma exacta de la ficha, los eventos y las propuestas |
@@ -61,6 +61,10 @@ SALE usa la ficha que aprobó, no la que publiques después. Si cambias el nombr
 ## Pausado por SALE
 
 SALE puede pausar un módulo. Mientras tanto, sus pantallas no se abren, SALE contesta 403 `module_suspended` y los eventos esperan: llegan cuando lo reanuda. El comercio lo sigue viendo, opaco, como "Pausado por SALE", y puede apagarlo.
+
+## Retirado por SALE
+
+SALE también puede retirar un módulo, y eso no se deshace. Se apaga en todos los comercios, ninguno lo vuelve a ver, sus pantallas no se abren y SALE contesta 403 `module_retired`. Los eventos que no le habían llegado se borran y no se le mandan más, tampoco `payer.forgotten`; solo puede llegar uno que ya iba en camino. Lo que guarde de quien pagó bórralo tú. Su `id` y su nombre quedan ocupados: registrarlo otra vez da `taken_id` o `taken_name`.
 
 ## Dinero
 
