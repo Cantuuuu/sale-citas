@@ -455,7 +455,8 @@ test("el cliente puede pagar el resto desde el folio", async ({ browser }) => {
   const frame = await openCustomerScreen(customer, "citas");
   const booking = await bookAndPayDeposit(customer, frame, tomorrowInMexicoCity());
 
-  const restPage = await context.newPage();
+  // Another day, another phone: SALE asks a new phone for its number.
+  const restPage = await (await browser.newContext()).newPage();
   const restFrame = await openCustomerScreen(restPage, "citas");
   await restFrame.getByRole("button", { name: "Ya tengo cita" }).click();
   await restFrame.getByLabel("Folio de tu cita").fill(booking.folio);
@@ -469,7 +470,7 @@ test("el cliente puede pagar el resto desde el folio", async ({ browser }) => {
   await expect.poll(() => reader.appointmentStatus(booking.folio)).toBe("paid");
   await reader.close();
 
-  const statusPage = await context.newPage();
+  const statusPage = await (await browser.newContext()).newPage();
   const statusFrame = await openCustomerScreen(statusPage, "citas");
   await statusFrame.getByRole("button", { name: "Ya tengo cita" }).click();
   await statusFrame.getByLabel("Folio de tu cita").fill(booking.folio);
