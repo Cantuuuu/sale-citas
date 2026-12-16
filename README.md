@@ -26,7 +26,7 @@ Si el comercio marca una cita para devolver, Citas la muestra en **Por devolver*
 
 ## Resumen de la semana
 
-La semana empieza el lunes en `America/Mexico_City`. Las citas se agrupan por la hora de inicio; los importes de SALE se agrupan por la fecha en que se confirmó el pago. Los anticipos retenidos por una falta y las devoluciones pendientes se muestran aparte. Los pagos de más no se mezclan con los totales normales.
+La semana empieza el lunes en `America/Mexico_City`. Las citas se agrupan por la hora de inicio; los importes de SALE se agrupan por la fecha en que se confirmó el pago. Los anticipos retenidos por una falta y las devoluciones pendientes se muestran aparte. Los pagos de más no se mezclan con los totales normales. Lo que el comercio anota en efectivo o cierra como "Cobrado fuera de SALE" aparece aparte, como **fuera de SALE**: SALE no lo comprueba.
 
 ## Qué guarda y qué no
 

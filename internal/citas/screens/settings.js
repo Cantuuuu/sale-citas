@@ -332,6 +332,9 @@ function renderWeek(summary) {
   const restCashCents = document.querySelector("#week-rest-cash-cents");
   restCashCents.textContent = pesos(summary.rest_cash_cents);
   restCashCents.dataset.cents = String(summary.rest_cash_cents);
+  const depositOutsideCents = document.querySelector("#week-deposit-outside-cents");
+  depositOutsideCents.textContent = pesos(summary.deposit_outside_cents);
+  depositOutsideCents.dataset.cents = String(summary.deposit_outside_cents);
   document.querySelector("#week-refund-pending-total").textContent = pesos(
     summary.refund_pending_cents,
   );
